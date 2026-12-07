@@ -54,6 +54,8 @@ pub(super) enum Flag {
     Normalise,
     SystemFont,
     SubAutoload,
+    Equaliser,
+    Gapless,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +65,10 @@ pub(super) enum Msg {
     Flip(Flag),
     /// A picture colour, and down (-1), up (1) or the usual value (0).
     Colour(usize, i8),
+    /// A band of the equaliser: its number and a step (0 sets it flat).
+    Band(usize, i8),
+    /// Every band back to flat.
+    FlatBands,
     SubSize(i8),
     SubPos(i8),
     UserAgent(String),
@@ -389,9 +395,17 @@ impl App {
                     Flag::Normalise => &mut s.normalise,
                     Flag::SystemFont => &mut s.sub_system_font,
                     Flag::SubAutoload => &mut s.sub_autoload,
+                    Flag::Equaliser => &mut s.equaliser,
+                    Flag::Gapless => &mut s.gapless,
                 };
                 *value = !*value;
             }),
+            Msg::Band(i, dir) => self.change_settings(|s| {
+                if let Some(gain) = s.eq_gains.get_mut(i) {
+                    *gain = settings::eq_step(*gain, dir);
+                }
+            }),
+            Msg::FlatBands => self.change_settings(|s| s.eq_gains = [0; 10]),
             Msg::Colour(i, dir) => {
                 self.change_settings(|s| {
                     if let Some(value) = s.colours.get_mut(i) {
@@ -541,6 +555,13 @@ impl App {
         }
         out.push(choice("Speakers", settings::CHANNELS[settings::index_of(&settings::CHANNELS, &s.channels)].0, Choice::Channels));
         out.push(toggle("Make quiet and loud parts more even", s.normalise, Message::Pref(Msg::Flip(Flag::Normalise))));
+        out.push(toggle("Play songs one after another without a gap", s.gapless, Message::Pref(Msg::Flip(Flag::Gapless))));
+        out.push(heading("Equaliser"));
+        out.push(toggle("Use the equaliser", s.equaliser, Message::Pref(Msg::Flip(Flag::Equaliser))));
+        for (i, (_, name)) in settings::EQ_BANDS.iter().enumerate() {
+            out.push(step_row(*name, format!("{:+} dB", s.eq_gains[i].clamp(-settings::EQ_LIMIT, settings::EQ_LIMIT)), move |dir| Msg::Band(i, dir)));
+        }
+        out.push(button::standard("Set every band flat").on_press(Message::Pref(Msg::FlatBands)).into());
         out
     }
 

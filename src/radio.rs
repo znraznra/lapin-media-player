@@ -73,7 +73,7 @@ pub struct Page {
 pub async fn search(query: Query, offset: usize) -> Result<Page, String> {
     let body = ask("/json/stations/search", &search_params(&query, offset)).await?;
     let (stations, listed) = parse(&body).ok_or(UNREADABLE)?;
-    Ok(Page { stations, more: listed >= PAGE })
+    Ok(Page { stations: resolve_public(stations).await, more: listed >= PAGE })
 }
 
 /// What the directory says now about these stations. All batches must answer,
@@ -85,7 +85,7 @@ pub async fn lookup(uuids: Vec<String>) -> Result<Vec<Found>, String> {
         let body = ask("/json/stations/byuuid", &[("uuids", batch.join(","))]).await?;
         found.extend(parse(&body).ok_or(UNREADABLE)?.0);
     }
-    Ok(found)
+    Ok(resolve_public(found).await)
 }
 
 fn search_params(query: &Query, offset: usize) -> Vec<(&'static str, String)> {
@@ -231,9 +231,58 @@ fn clean(text: &str, max: usize) -> String {
     line.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
+/// Looks each station's host name up and drops the stations whose name points
+/// at a private address. A logo whose name does is dropped too. A name that
+/// cannot be looked up now is kept: the stream may still work later, and the
+/// player's own lookup has the last word. This check is done when the list is
+/// made, so a name that changes its answer afterwards is not caught.
+async fn resolve_public(found: Vec<Found>) -> Vec<Found> {
+    let mut checks = tokio::task::JoinSet::new();
+    for (i, f) in found.iter().enumerate() {
+        for (is_logo, url) in [(false, f.url.clone()), (true, f.logo.clone())] {
+            if !url.is_empty() {
+                checks.spawn(async move { (i, is_logo, name_is_public(&url).await) });
+            }
+        }
+    }
+    let mut drop_station = vec![false; found.len()];
+    let mut drop_logo = vec![false; found.len()];
+    while let Some(Ok((i, is_logo, public))) = checks.join_next().await {
+        if !public {
+            if is_logo { drop_logo[i] = true } else { drop_station[i] = true }
+        }
+    }
+    found
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| !drop_station[*i])
+        .map(|(i, mut f)| {
+            if drop_logo[i] {
+                f.logo.clear();
+            }
+            f
+        })
+        .collect()
+}
+
+/// False when the address names a host that now points at a private address.
+async fn name_is_public(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else { return false };
+    let Some(url::Host::Domain(name)) = url.host() else { return true };
+    let port = url.port_or_known_default().unwrap_or(80);
+    let looked = tokio::time::timeout(Duration::from_secs(5), tokio::net::lookup_host((name, port))).await;
+    match looked {
+        Ok(Ok(addresses)) => addresses.into_iter().all(|a| match a.ip() {
+            std::net::IpAddr::V4(ip) => public_v4(ip),
+            std::net::IpAddr::V6(ip) => public_v6(ip),
+        }),
+        _ => true,
+    }
+}
+
 /// The address, written out in one standard way, if it is an http or https
 /// address on the public internet without a user name or password. Names are
-/// not looked up, so a public name pointing at a private address passes.
+/// not looked up here (`resolve_public` does that for a whole list).
 fn public_url(text: &str) -> Option<String> {
     let url = url::Url::parse(text.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() || url.as_str().len() > 2000 {

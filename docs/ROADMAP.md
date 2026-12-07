@@ -6,9 +6,9 @@ The player is feature complete for what it ships. Most of the work left is check
 
 ## Still to build
 
-- **Always on top.** No way for an app to ask for it was found, so the View menu does not offer it.
-- **Audio equaliser.** Left out for now.
-- **Gapless playback.** The player loads each song itself, and the engine closes the sound output in between. It needs the queue handed to the engine ahead of time.
+- **Always on top.** No way for an app to ask for it was found (Wayland has no such request), so the View menu does not offer it.
+
+Built since the first release, and waiting for a real display and speakers: the audio equaliser (Settings, Audio: ten bands, plus or minus 12 dB) and gapless playback (the next song is handed to the engine shortly before the current one ends).
 
 ## Waiting for a real display
 

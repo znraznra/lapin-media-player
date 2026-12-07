@@ -454,6 +454,11 @@ struct App {
     pending_device: Option<String>,
     mini: bool,
     shuffle: bool,
+    /// The song handed to the engine ahead of time for a gapless step: its place
+    /// in the queue and its file.
+    preloaded: Option<(usize, String)>,
+    /// The next start is the engine's own step to `preloaded`, so nothing is loaded.
+    adopting: bool,
     /// Pages opened on top of the section, newest last.
     pages: Vec<pages::Page>,
     /// The scanned files grouped into albums, artists and the Browse lists.
@@ -643,6 +648,10 @@ impl App {
     /// As `dispatch`, for an item that may have left the queue (`at` is then `None`).
     fn start_item(&mut self, at: Option<usize>, item: Item, count: bool) {
         self.note_position();
+        // loading a file replaces the engine's list, so nothing stays queued
+        if !self.adopting {
+            self.preloaded = None;
+        }
         // a newer choice replaces a held one
         if self.waiting.is_some() {
             self.finish_playback();
@@ -681,7 +690,9 @@ impl App {
         self.now = Now { title: item.title.clone(), artist: item.artist.clone(), ..Default::default() };
         self.confirmed_pos = 0.0;
         self.awaiting_start = true;
-        engine.load(&item.target);
+        if !std::mem::take(&mut self.adopting) {
+            engine.load(&item.target);
+        }
         // Only files on this computer are counted; an address typed in or a
         // station is never written to disk.
         if count && !item.stream {
@@ -762,6 +773,7 @@ impl App {
     /// Nothing is playing any more: the picture goes and Videos shows the library again.
     fn finish_playback(&mut self) {
         self.note_position();
+        self.preloaded = None;
         self.playback += 1;
         self.radio.forget();
         self.index = None;
@@ -773,6 +785,48 @@ impl App {
         if self.waiting.take().is_some() {
             self.notice = None;
         }
+    }
+
+    /// Hands the engine the song that comes next, shortly before this one ends,
+    /// so it can go on without a gap. Only songs from files on this computer, and
+    /// not when this one repeats.
+    fn maybe_preload(&mut self) {
+        if !self.settings.gapless || self.preloaded.is_some() || self.video_on || self.waiting.is_some() || self.awaiting_start || self.repeat == Repeat::One {
+            return;
+        }
+        let (Some(i), Some(engine)) = (self.index, self.engine.clone()) else { return };
+        let n = self.queue.len();
+        let plain = |item: &Item| !item.stream && item.kind == Kind::Audio;
+        if self.on_radio() || !self.queue.get(i).is_some_and(plain) || self.now.dur < 20.0 || self.now.dur - self.now.pos > 12.0 {
+            return;
+        }
+        let next = if self.shuffle && n > 1 {
+            let j = pseudo_random(n);
+            if j == i { (j + 1) % n } else { j }
+        } else if i + 1 < n {
+            i + 1
+        } else if self.repeat == Repeat::All {
+            0
+        } else {
+            return;
+        };
+        let Some(item) = self.queue.get(next).filter(|item| plain(item)) else { return };
+        engine.preload(&item.target);
+        self.preloaded = Some((next, item.target.clone()));
+    }
+
+    /// The engine went on to the song it was given ahead of time: follow it
+    /// without loading anything. False when there is none, or the queue changed
+    /// since, and the usual step is taken.
+    fn adopt_preloaded(&mut self) -> bool {
+        let Some((j, target)) = self.preloaded.take() else { return false };
+        if self.index.is_none() || self.on_radio() || self.queue.get(j).is_none_or(|item| item.target != target) {
+            return false;
+        }
+        self.adopting = true;
+        self.dispatch(j, true);
+        self.adopting = false;
+        true
     }
 
     /// Move to another item. `ended` means the current one finished by itself;
@@ -848,6 +902,7 @@ impl App {
                 self.now.pos = t;
                 self.confirmed_pos = t;
                 self.note_progress();
+                self.maybe_preload();
             }
             E::Started => {
                 self.awaiting_start = false;
@@ -950,6 +1005,9 @@ impl App {
                 }
             }
             E::Ended { error: None } => {
+                if self.adopt_preloaded() {
+                    return;
+                }
                 if !self.station_dropped() {
                     self.step(true, true, false);
                 }
@@ -2310,6 +2368,8 @@ impl cosmic::Application for App {
             pending_device: None,
             mini: false,
             shuffle: false,
+            preloaded: None,
+            adopting: false,
             repeat: Repeat::Off,
             now: Now::default(),
             volume: 80.0,
