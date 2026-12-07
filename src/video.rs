@@ -903,18 +903,29 @@ fn run(rx: std_mpsc::Receiver<Msg>, wake: *mut c_void, gpu: bool, nudge: Option<
     };
     let _ = out.out.send(Out::Direct(player.card.is_some()));
     let _ = out.out.send(Out::Event(Event::Ready(engine)));
-    loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(Msg::Quit) | Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
-            Ok(Msg::Cmd(args, id)) => player.command(&args, id, &out),
-            Ok(Msg::Wake) => {
-                if !player.events(&out) {
-                    let _ = out.out.send(Out::Unavailable("The video engine stopped.".into()));
-                    break;
-                }
-            }
+    'serve: loop {
+        // Everything already waiting is handled before the next picture: one
+        // message per picture let libmpv's many wake-ups pile up while drawing
+        // was slow, and a pause or a seek then waited seconds behind them.
+        let mut next = match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(msg) => Some(msg),
             // A timeout is the moment to notice the box changed size.
-            Err(std_mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std_mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        let mut woken = false;
+        while let Some(msg) = next {
+            match msg {
+                Msg::Quit => break 'serve,
+                Msg::Cmd(args, id) => player.command(&args, id, &out),
+                // libmpv's queue is read once for any number of wake-ups
+                Msg::Wake => woken = true,
+            }
+            next = rx.try_recv().ok();
+        }
+        if woken && !player.events(&out) {
+            let _ = out.out.send(Out::Unavailable("The video engine stopped.".into()));
+            break;
         }
         // A new frame, or the same one again when the box changed size.
         if !player.draw(&out) {
