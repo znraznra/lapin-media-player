@@ -78,7 +78,7 @@ pub struct Page {
 pub async fn search(query: Query, offset: usize) -> Result<Page, String> {
     let body = ask("/json/stations/search", &search_params(&query, offset)).await?;
     let (stations, listed) = parse(&body).ok_or(UNREADABLE)?;
-    let stations = resolve_public(stations).await.into_iter().filter(|f| !f.rejected).collect();
+    let stations = once(resolve_public(stations).await);
     Ok(Page { stations, more: listed >= PAGE })
 }
 
@@ -195,13 +195,13 @@ struct Listed {
 }
 
 /// The usable stations in an answer, and how many it listed. Usable means:
-/// passed the directory's last check, a name, and not a repeat of an earlier
-/// one. A station whose address is not a public web address is kept, marked
-/// `rejected` and without its address or logo.
+/// passed the directory's last check and has a name. A station whose address
+/// is not a public web address is kept, marked `rejected` and without its
+/// address or logo. Two stations with the same address are both kept, so an
+/// update hears about each one; a search drops the repeats with `once`.
 fn parse(body: &[u8]) -> Option<(Vec<Found>, usize)> {
     let list: Vec<serde_json::Value> = serde_json::from_slice(body).ok()?;
     let listed = list.len();
-    let mut seen = std::collections::HashSet::new();
     let found = list
         .into_iter()
         .filter_map(|v| serde_json::from_value::<Listed>(v).ok())
@@ -212,7 +212,7 @@ fn parse(body: &[u8]) -> Option<(Vec<Found>, usize)> {
             let Some(url) = public_url(link) else {
                 return Some(Found { uuid: l.stationuuid, name, rejected: true, logo_rejected: true, ..Default::default() });
             };
-            if name.is_empty() || !seen.insert(url.clone()) {
+            if name.is_empty() {
                 return None;
             }
             let logo = public_url(&l.favicon);
@@ -232,6 +232,13 @@ fn parse(body: &[u8]) -> Option<(Vec<Found>, usize)> {
         })
         .collect();
     Some((found, listed))
+}
+
+/// The usable stations of a search: the refused ones and repeats of an earlier
+/// address left out.
+fn once(found: Vec<Found>) -> Vec<Found> {
+    let mut seen = std::collections::HashSet::new();
+    found.into_iter().filter(|f| !f.rejected && seen.insert(f.url.clone())).collect()
 }
 
 fn valid_uuid(text: &str) -> bool {
@@ -510,6 +517,22 @@ mod tests {
     }
 
     #[test]
+    fn stations_sharing_a_refused_address_are_each_removed() {
+        let saved = |uuid: &str| Station { uuid: uuid.into(), name: uuid.into(), url: "http://shared.example.org/live".into(), ..Default::default() };
+        let mut list = vec![saved(ONE), saved(TWO)];
+        let body = serde_json::json!([listed(ONE, "One", "http://shared.example.org/live", 1), listed(TWO, "Two", "http://shared.example.org/live", 1)]);
+        let (mut found, _) = parse(body.to_string().as_bytes()).unwrap();
+        assert_eq!(found.len(), 2);
+        // as the host-name check marks them when the name points inside
+        for f in &mut found {
+            *f = Found { uuid: f.uuid.clone(), name: f.name.clone(), rejected: true, logo_rejected: true, ..Default::default() };
+        }
+        let done = refresh(&mut list, &found);
+        assert_eq!((done.removed, done.missing), (2, 0));
+        assert!(list.is_empty());
+    }
+
+    #[test]
     fn an_answer_keeps_only_working_public_stations_once() {
         let mut private = listed(ONE, "Private", "http://192.168.1.4/live", 1);
         let mut resolved = listed(TWO, "  Good\n Radio ", "http://example.org/list.pls", 1);
@@ -525,11 +548,15 @@ mod tests {
             listed(ONE, "   ", "https://noname.example.org/", 1),
             {"stationuuid": ONE, "name": null},
         ]);
-        let (found, count) = parse(body.to_string().as_bytes()).unwrap();
+        let (all, count) = parse(body.to_string().as_bytes()).unwrap();
         assert_eq!(count, 7);
-        assert_eq!(found.len(), 2);
-        assert!(found[0].rejected && found[0].url.is_empty());
-        let f = &found[1];
+        // the repeated address stays for an update, and a search drops it
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2].name, "Same link");
+        assert!(all[0].rejected && all[0].url.is_empty());
+        let found = once(all);
+        assert_eq!(found.len(), 1);
+        let f = &found[0];
         assert!(!f.rejected && f.logo_rejected);
         assert_eq!((f.name.as_str(), f.url.as_str(), f.logo.as_str()), ("Good Radio", "https://stream.example.org/live", ""));
         assert_eq!(f.genre, "jazz, swing, blues");
