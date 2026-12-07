@@ -301,8 +301,8 @@ impl App {
                 self.radio.updating = false;
                 match answer {
                     Ok(found) => {
-                        let playing = self.station.and_then(|i| self.stations.get(i)).map(|s| s.uuid.clone());
-                        let (changed, missing) = radio::refresh(&mut self.stations, &found);
+                        let playing = self.station.and_then(|i| self.stations.get(i)).cloned();
+                        let radio::Refreshed { changed, missing, removed } = radio::refresh(&mut self.stations, &found);
                         let mut note = match changed {
                             0 => "Your directory stations are up to date.".to_owned(),
                             1 => "1 station was updated.".to_owned(),
@@ -311,17 +311,20 @@ impl App {
                         if missing > 0 {
                             note.push_str(&format!(" {missing} no longer listed in the directory, kept as before."));
                         }
+                        match removed {
+                            0 => {}
+                            1 => note.push_str(" 1 station was removed: its address now points inside a private network."),
+                            n => note.push_str(&format!(" {n} stations were removed: their addresses now point inside a private network.")),
+                        }
                         self.radio.note = Some(note);
-                        if changed > 0 {
+                        if changed > 0 || removed > 0 {
                             // an open form may describe a station that just changed
                             self.radio.form = None;
                             self.save_stations();
-                            // the playing station may have a new address
-                            if let (Some(i), Some(uuid)) = (self.station, playing) {
-                                if self.stations.get(i).is_none_or(|s| s.uuid != uuid) {
-                                    self.station = None;
-                                }
-                            }
+                            // the playing station may have moved, gone or have a new address
+                            self.station = playing.and_then(|p| {
+                                self.stations.iter().position(|s| if p.uuid.is_empty() { *s == p } else { s.uuid == p.uuid })
+                            });
                             let wanted: Vec<_> = self.stations.iter().filter(|s| !s.uuid.is_empty() && !self.radio.logos.contains_key(&s.logo)).map(|s| s.logo.clone()).collect();
                             return Task::batch(wanted.into_iter().map(|logo| self.want_logo(logo)));
                         }
