@@ -206,6 +206,8 @@ impl App {
         }
         let count = items.len();
         let at = if next { self.index.map_or(0, |i| i + 1).min(self.queue.len()) } else { self.queue.len() };
+        // what comes next may change, so the song loaded ahead of time goes
+        self.forget_preload();
         self.queue.splice(at..at, items);
         self.notice = Some(match (count, next) {
             (1, true) => "1 item will play next.".into(),
@@ -648,6 +650,22 @@ mod tests {
 
     fn app() -> App {
         <App as cosmic::Application>::init(Core::default(), Vec::new()).0
+    }
+
+    #[test]
+    fn adding_songs_takes_back_the_preloaded_one() {
+        let mut app = app();
+        let song = |t: &str| Song { title: t.into(), artist: String::new(), target: format!("/music/{t}.flac"), video: false };
+        let (a, b) = (Item::from(&song("a")), Item::from(&song("b")));
+        // b plays, and a was loaded ahead of time (repeat all)
+        app.queue = vec![a.clone(), b.clone()];
+        app.index = Some(1);
+        app.playing = Some(b);
+        app.preloaded = Some((0, a.target.clone()));
+        app.queue_songs(vec![song("x")], false);
+        assert_eq!(app.preloaded, None);
+        assert!(!app.adopt_preloaded());
+        assert_eq!(app.queue.len(), 3);
     }
 
     #[test]
