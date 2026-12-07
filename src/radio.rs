@@ -47,6 +47,11 @@ pub struct Found {
     pub country: String,
     pub codec: String,
     pub bitrate: u32,
+    /// The stream's address was refused (not a public address). Such a station
+    /// is never offered, but an update must know the directory still lists it.
+    pub rejected: bool,
+    /// The directory's logo address was refused, so `logo` is empty on purpose.
+    pub logo_rejected: bool,
 }
 
 impl Found {
@@ -73,11 +78,13 @@ pub struct Page {
 pub async fn search(query: Query, offset: usize) -> Result<Page, String> {
     let body = ask("/json/stations/search", &search_params(&query, offset)).await?;
     let (stations, listed) = parse(&body).ok_or(UNREADABLE)?;
-    Ok(Page { stations: resolve_public(stations).await, more: listed >= PAGE })
+    let stations = once(resolve_public(stations).await);
+    Ok(Page { stations, more: listed >= PAGE })
 }
 
 /// What the directory says now about these stations. All batches must answer,
-/// so an update is never half done.
+/// so an update is never half done. Stations whose address was refused stay in
+/// the answer, marked `rejected`, so `refresh` can tell them from unlisted ones.
 pub async fn lookup(uuids: Vec<String>) -> Result<Vec<Found>, String> {
     let uuids: Vec<String> = uuids.into_iter().filter(|u| valid_uuid(u)).collect();
     let mut found = Vec::new();
@@ -188,37 +195,50 @@ struct Listed {
 }
 
 /// The usable stations in an answer, and how many it listed. Usable means:
-/// passed the directory's last check, a public web address, a name, and not a
-/// repeat of an earlier one.
+/// passed the directory's last check and has a name. A station whose address
+/// is not a public web address is kept, marked `rejected` and without its
+/// address or logo. Two stations with the same address are both kept, so an
+/// update hears about each one; a search drops the repeats with `once`.
 fn parse(body: &[u8]) -> Option<(Vec<Found>, usize)> {
     let list: Vec<serde_json::Value> = serde_json::from_slice(body).ok()?;
     let listed = list.len();
-    let mut seen = std::collections::HashSet::new();
     let found = list
         .into_iter()
         .filter_map(|v| serde_json::from_value::<Listed>(v).ok())
         .filter(|l| l.lastcheckok == 1 && valid_uuid(&l.stationuuid))
         .filter_map(|l| {
             let link = if l.url_resolved.trim().is_empty() { &l.url } else { &l.url_resolved };
-            let url = public_url(link)?;
             let name = clean(&l.name, 120);
-            if name.is_empty() || !seen.insert(url.clone()) {
+            let Some(url) = public_url(link) else {
+                return Some(Found { uuid: l.stationuuid, name, rejected: true, logo_rejected: true, ..Default::default() });
+            };
+            if name.is_empty() {
                 return None;
             }
+            let logo = public_url(&l.favicon);
             let tags: Vec<String> = l.tags.split(',').map(|t| clean(t, 30)).filter(|t| !t.is_empty()).take(3).collect();
             Some(Found {
                 uuid: l.stationuuid,
                 name,
                 url,
                 genre: tags.join(", "),
-                logo: public_url(&l.favicon).unwrap_or_default(),
+                logo_rejected: logo.is_none() && !l.favicon.trim().is_empty(),
+                logo: logo.unwrap_or_default(),
                 country: clean(&l.country, 60),
                 codec: clean(&l.codec, 12),
                 bitrate: u32::try_from(l.bitrate).unwrap_or(0).min(100_000),
+                rejected: false,
             })
         })
         .collect();
     Some((found, listed))
+}
+
+/// The usable stations of a search: the refused ones and repeats of an earlier
+/// address left out.
+fn once(found: Vec<Found>) -> Vec<Found> {
+    let mut seen = std::collections::HashSet::new();
+    found.into_iter().filter(|f| !f.rejected && seen.insert(f.url.clone())).collect()
 }
 
 fn valid_uuid(text: &str) -> bool {
@@ -231,14 +251,15 @@ fn clean(text: &str, max: usize) -> String {
     line.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
-/// Looks each station's host name up and drops the stations whose name points
-/// at a private address. A logo whose name does is dropped too. A name that
+/// Looks each station's host name up and marks the stations whose name points
+/// at a private address as `rejected`. A logo whose name does is cleared and
+/// marked too. A name that
 /// cannot be looked up now is kept: the stream may still work later, and the
 /// player's own lookup has the last word. This check is done when the list is
 /// made, so a name that changes its answer afterwards is not caught.
 async fn resolve_public(found: Vec<Found>) -> Vec<Found> {
     let mut checks = tokio::task::JoinSet::new();
-    for (i, f) in found.iter().enumerate() {
+    for (i, f) in found.iter().enumerate().filter(|(_, f)| !f.rejected) {
         for (is_logo, url) in [(false, f.url.clone()), (true, f.logo.clone())] {
             if !url.is_empty() {
                 checks.spawn(async move { (i, is_logo, name_is_public(&url).await) });
@@ -255,10 +276,12 @@ async fn resolve_public(found: Vec<Found>) -> Vec<Found> {
     found
         .into_iter()
         .enumerate()
-        .filter(|(i, _)| !drop_station[*i])
         .map(|(i, mut f)| {
-            if drop_logo[i] {
+            if drop_station[i] {
+                f = Found { uuid: f.uuid, name: f.name, rejected: true, logo_rejected: true, ..Default::default() };
+            } else if drop_logo[i] {
                 f.logo.clear();
+                f.logo_rejected = true;
             }
             f
         })
@@ -317,26 +340,44 @@ fn public_v6(ip: Ipv6Addr) -> bool {
     }
 }
 
+/// What an update did to the saved stations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Refreshed {
+    pub changed: usize,
+    /// No longer listed as working: left as they were.
+    pub missing: usize,
+    /// Listed, but their address now points somewhere refused: taken out.
+    pub removed: usize,
+}
+
 /// Brings stations added from the directory up to date, keeping their order and
-/// favourites. Returns how many changed and how many the directory no longer
-/// lists as working (those are left as they were).
-pub fn refresh(list: &mut [Station], found: &[Found]) -> (usize, usize) {
-    let (mut changed, mut missing) = (0, 0);
+/// favourites. A station the directory no longer lists is kept as it was. One
+/// whose address was refused is removed, and a refused logo is not put back.
+pub fn refresh(list: &mut Vec<Station>, found: &[Found]) -> Refreshed {
+    let mut done = Refreshed::default();
+    let listed = |uuid: &str| found.iter().find(|f| f.uuid == uuid);
+    list.retain(|s| {
+        let refused = !s.uuid.is_empty() && listed(&s.uuid).is_some_and(|f| f.rejected);
+        done.removed += usize::from(refused);
+        !refused
+    });
     for station in list.iter_mut().filter(|s| !s.uuid.is_empty()) {
-        let Some(new) = found.iter().find(|f| f.uuid == station.uuid) else {
-            missing += 1;
+        let Some(new) = listed(&station.uuid) else {
+            done.missing += 1;
             continue;
         };
         let mut next = Station { favourite: station.favourite, ..new.station() };
-        if next.logo.is_empty() {
+        // Keep the saved logo only when the directory has none, not when it
+        // refused the one it has.
+        if next.logo.is_empty() && !new.logo_rejected {
             next.logo.clone_from(&station.logo);
         }
         if *station != next {
             *station = next;
-            changed += 1;
+            done.changed += 1;
         }
     }
-    (changed, missing)
+    done
 }
 
 /// Where the copy of a station's logo is kept.
@@ -476,6 +517,22 @@ mod tests {
     }
 
     #[test]
+    fn stations_sharing_a_refused_address_are_each_removed() {
+        let saved = |uuid: &str| Station { uuid: uuid.into(), name: uuid.into(), url: "http://shared.example.org/live".into(), ..Default::default() };
+        let mut list = vec![saved(ONE), saved(TWO)];
+        let body = serde_json::json!([listed(ONE, "One", "http://shared.example.org/live", 1), listed(TWO, "Two", "http://shared.example.org/live", 1)]);
+        let (mut found, _) = parse(body.to_string().as_bytes()).unwrap();
+        assert_eq!(found.len(), 2);
+        // as the host-name check marks them when the name points inside
+        for f in &mut found {
+            *f = Found { uuid: f.uuid.clone(), name: f.name.clone(), rejected: true, logo_rejected: true, ..Default::default() };
+        }
+        let done = refresh(&mut list, &found);
+        assert_eq!((done.removed, done.missing), (2, 0));
+        assert!(list.is_empty());
+    }
+
+    #[test]
     fn an_answer_keeps_only_working_public_stations_once() {
         let mut private = listed(ONE, "Private", "http://192.168.1.4/live", 1);
         let mut resolved = listed(TWO, "  Good\n Radio ", "http://example.org/list.pls", 1);
@@ -491,10 +548,16 @@ mod tests {
             listed(ONE, "   ", "https://noname.example.org/", 1),
             {"stationuuid": ONE, "name": null},
         ]);
-        let (found, count) = parse(body.to_string().as_bytes()).unwrap();
+        let (all, count) = parse(body.to_string().as_bytes()).unwrap();
         assert_eq!(count, 7);
+        // the repeated address stays for an update, and a search drops it
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2].name, "Same link");
+        assert!(all[0].rejected && all[0].url.is_empty());
+        let found = once(all);
         assert_eq!(found.len(), 1);
         let f = &found[0];
+        assert!(!f.rejected && f.logo_rejected);
         assert_eq!((f.name.as_str(), f.url.as_str(), f.logo.as_str()), ("Good Radio", "https://stream.example.org/live", ""));
         assert_eq!(f.genre, "jazz, swing, blues");
         assert_eq!(f.caption(), "jazz, swing, blues · Testland · MP3 128 kbps");
@@ -539,10 +602,34 @@ mod tests {
         list[2].favourite = true;
         list[2].logo = "/home/me/logo.png".into();
         let new = Found { uuid: TWO.into(), name: "Moved".into(), url: "https://new.example.org/".into(), ..Default::default() };
-        assert_eq!(refresh(&mut list, std::slice::from_ref(&new)), (1, 1));
+        let did = |changed, missing, removed| Refreshed { changed, missing, removed };
+        assert_eq!(refresh(&mut list, std::slice::from_ref(&new)), did(1, 1, 0));
         assert_eq!(list[1], mine("gone", ONE));
         assert_eq!((list[2].url.as_str(), list[2].favourite, list[2].logo.as_str()), ("https://new.example.org/", true, "/home/me/logo.png"));
-        assert_eq!(refresh(&mut list, std::slice::from_ref(&new)), (0, 1));
+        assert_eq!(refresh(&mut list, std::slice::from_ref(&new)), did(0, 1, 0));
+    }
+
+    #[test]
+    fn an_update_drops_refused_stations_and_logos() {
+        let mine = |name: &str, uuid: &str| Station { name: name.into(), url: "https://old.example.org/".into(), logo: "https://old.example.org/l.png".into(), uuid: uuid.into(), ..Default::default() };
+        let mut list = vec![mine("own", ""), mine("refused", ONE), mine("logo", TWO)];
+        let found = [
+            Found { uuid: ONE.into(), rejected: true, logo_rejected: true, ..Default::default() },
+            Found { uuid: TWO.into(), name: "logo".into(), url: "https://old.example.org/".into(), logo_rejected: true, ..Default::default() },
+        ];
+        assert_eq!(refresh(&mut list, &found), Refreshed { changed: 1, missing: 0, removed: 1 });
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0], mine("own", ""));
+        assert_eq!((list[1].uuid.as_str(), list[1].logo.as_str()), (TWO, ""));
+    }
+
+    #[test]
+    fn a_private_address_is_marked_not_dropped() {
+        let body = format!(r#"[{{"stationuuid":"{ONE}","name":"Home","url":"http://192.168.1.2/s","favicon":"http://10.0.0.1/l.png","lastcheckok":1}},
+            {{"stationuuid":"{TWO}","name":"Out","url":"https://radio.example.org/s","favicon":"http://10.0.0.1/l.png","lastcheckok":1}}]"#);
+        let (found, _) = parse(body.as_bytes()).unwrap();
+        assert!(found[0].rejected && found[0].url.is_empty());
+        assert!(!found[1].rejected && found[1].logo_rejected && found[1].logo.is_empty());
     }
 
     #[test]

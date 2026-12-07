@@ -121,6 +121,10 @@ impl Engine {
     pub fn preload(&self, target: &str) {
         self.command(vec![json!("loadfile"), json!(target), json!("append")]);
     }
+    /// Takes back a file queued with `preload`, leaving the one that plays.
+    pub fn drop_preload(&self) {
+        self.command(vec![json!("playlist-clear")]);
+    }
     pub fn stop(&self) {
         self.command(vec![json!("stop")]);
     }

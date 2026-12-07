@@ -44,11 +44,14 @@ pub struct Tags {
     pub disc: String,
     #[serde(default)]
     pub track: String,
+    /// Length in whole seconds (0: unknown).
+    #[serde(default)]
+    pub duration: u32,
 }
 
 /// Raised when more tags are read than before, so that files cached by an older
 /// version are read once more.
-const CACHE_VERSION: u8 = 2;
+const CACHE_VERSION: u8 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
@@ -97,10 +100,17 @@ pub fn parse_tags(json: &str) -> Option<Tags> {
     if let Some(streams) = v.get("streams").and_then(|s| s.as_array()) {
         maps.extend(streams.iter().filter_map(|s| s.get("tags").and_then(|t| t.as_object())));
     }
-    if maps.is_empty() {
+    // ffprobe writes the length as text ("213.456000").
+    let duration = v
+        .get("format")
+        .and_then(|f| f.get("duration"))
+        .and_then(|d| d.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| d.as_f64()))
+        .filter(|s| s.is_finite() && *s >= 0.0 && *s < f64::from(u32::MAX))
+        .map_or(0, |s| s.round() as u32);
+    if maps.is_empty() && duration == 0 {
         return None;
     }
-    let get = |k: &str| -> String {
+    let get =|k: &str| -> String {
         maps.iter()
             .filter_map(|map| {
                 map.iter()
@@ -127,6 +137,7 @@ pub fn parse_tags(json: &str) -> Option<Tags> {
         date: first(&["originaldate", "date", "year"]),
         disc: first(&["disc", "discnumber"]),
         track: first(&["track", "tracknumber"]),
+        duration,
     })
 }
 
@@ -182,7 +193,7 @@ pub(crate) fn run_limited(mut cmd: Command, seconds: u64) -> Option<(Ran, Vec<u8
 /// as empty.
 fn probe(path: &Path) -> Option<Tags> {
     let mut cmd = Command::new("ffprobe");
-    cmd.args(["-v", "quiet", "-protocol_whitelist", "file", "-print_format", "json", "-select_streams", "a", "-show_entries", "format_tags:stream_tags", "-i"]).arg(path);
+    cmd.args(["-v", "quiet", "-protocol_whitelist", "file", "-print_format", "json", "-select_streams", "a", "-show_entries", "format=duration:format_tags:stream_tags", "-i"]).arg(path);
     let (ran, out) = run_limited(cmd, PROBE_SECONDS)?;
     match ran {
         Ran::TimedOut => None,
@@ -266,6 +277,7 @@ pub fn merge(t: &mut Track, tags: &Tags) {
         year: year_of(&tags.date),
         disc: number_of(&tags.disc),
         number: number_of(&tags.track),
+        duration: tags.duration,
     };
 }
 
@@ -419,10 +431,10 @@ mod tests {
 
     #[test]
     fn page_tags_are_read_and_turned_into_numbers() {
-        let json = r#"{"format":{"tags":{"genre":"Rock;Pop","TRACKNUMBER":"3/12","disc":"2","date":"01.03.2004","composer":"C","ALBUMARTIST":"Group"}}}"#;
+        let json = r#"{"format":{"duration":"213.456000","tags":{"genre":"Rock;Pop","TRACKNUMBER":"3/12","disc":"2","date":"01.03.2004","composer":"C","ALBUMARTIST":"Group"}}}"#;
         let mut t = crate::library::track_from_path(std::path::Path::new("/m"), std::path::Path::new("/m/A/B/x.mp3")).unwrap();
         merge(&mut t, &parse_tags(json).unwrap());
-        assert_eq!(t.meta, Meta { album_artist: "Group".into(), genre: "Rock;Pop".into(), composer: "C".into(), year: 2004, disc: 2, number: 3 });
+        assert_eq!(t.meta, Meta { album_artist: "Group".into(), genre: "Rock;Pop".into(), composer: "C".into(), year: 2004, disc: 2, number: 3, duration: 213 });
         assert_eq!(year_of("2004-03-01"), 2004);
         assert_eq!((year_of("unknown"), year_of("04"), number_of("x")), (0, 0, 0));
     }

@@ -65,8 +65,8 @@ pub(super) enum Msg {
     Flip(Flag),
     /// A picture colour, and down (-1), up (1) or the usual value (0).
     Colour(usize, i8),
-    /// A band of the equaliser: its number and a step (0 sets it flat).
-    Band(usize, i8),
+    /// A band of the equaliser dragged to a gain in decibels.
+    BandTo(usize, i8),
     /// Every band back to flat.
     FlatBands,
     SubSize(i8),
@@ -114,33 +114,74 @@ fn next_of(list: &[(&str, &str)], name: &str) -> String {
     list[(settings::index_of(list, name) + 1) % list.len()].0.to_string()
 }
 
+/// A small dim heading between groups of settings.
 fn heading<'a>(label: &'static str) -> Element<'a, Message> {
-    text::heading(label).into()
+    container(crate::palette::caption(label).size(13).font(cosmic::font::semibold())).padding([8, 0, 0, 0]).into()
 }
 
 fn note<'a>(label: impl Into<std::borrow::Cow<'a, str>> + 'a) -> Element<'a, Message> {
-    text::caption(label).into()
+    container(crate::palette::caption(label)).padding([0, 14]).into()
+}
+
+/// One setting: a card with its name on the left and its control on the right.
+fn setting<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(content).width(Length::Fill).padding([12, 14]).class(crate::palette::card()).into()
 }
 
 fn toggle<'a>(label: &'static str, on: bool, msg: Message) -> Element<'a, Message> {
-    widget::toggler(on).label(label.to_string()).on_toggle(move |_| msg.clone()).into()
+    setting(widget::toggler(on).label(label.to_string()).font(cosmic::font::semibold()).width(Length::Fill).on_toggle(move |_| msg.clone()))
 }
 
 fn choice<'a>(label: &'static str, value: &str, which: Choice) -> Element<'a, Message> {
-    cycle_row(label, value.to_string(), Message::Pref(Msg::Cycle(which)))
+    pick(label, value.to_string(), Message::Pref(Msg::Cycle(which)))
+}
+
+/// A setting that goes round a list of values each time it is pressed.
+fn pick<'a>(label: &'static str, value: String, msg: Message) -> Element<'a, Message> {
+    let value = row::with_capacity(2).spacing(6).align_y(Alignment::Center).push(text::body(value)).push(crate::icons::icon("pan-down-symbolic", 12));
+    setting(
+        row::with_capacity(2)
+            .spacing(16)
+            .align_y(Alignment::Center)
+            .push(crate::palette::strong(label).width(Length::Fill))
+            .push(button::custom(value).padding([4, 8]).class(crate::palette::field()).name(label).on_press(msg)),
+    )
 }
 
 /// A value with buttons to lower it, raise it and put it back.
 fn step_row<'a>(label: &'static str, value: String, msg: impl Fn(i8) -> Msg) -> Element<'a, Message> {
     let lower = label.to_lowercase();
-    row::with_capacity(5)
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .push(text::body(label).width(Length::Fill))
-        .push(text::body(value))
-        .push(button::standard("−").name(format!("Lower {lower}")).on_press(Message::Pref(msg(-1))))
-        .push(button::standard("+").name(format!("Raise {lower}")).on_press(Message::Pref(msg(1))))
-        .push(button::standard("Reset").name(format!("Reset {lower}")).on_press(Message::Pref(msg(0))))
+    let small = |t: &'static str| crate::palette::plain(t).padding([4, 10]).class(crate::palette::btn(false));
+    setting(
+        row::with_capacity(5)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(crate::palette::strong(label).width(Length::Fill))
+            .push(text::body(value))
+            .push(small("−").name(format!("Lower {lower}")).on_press(Message::Pref(msg(-1))))
+            .push(small("+").name(format!("Raise {lower}")).on_press(Message::Pref(msg(1))))
+            .push(small("Reset").name(format!("Reset {lower}")).on_press(Message::Pref(msg(0)))),
+    )
+}
+
+/// One equaliser band: its gain value, a vertical slider and its frequency name.
+fn band<'a>(index: usize, name: &'static str, gain: i8) -> Element<'a, Message> {
+    let gain = gain.clamp(-settings::EQ_LIMIT, settings::EQ_LIMIT);
+    let slider = widget::vertical_slider(
+        -f32::from(settings::EQ_LIMIT)..=f32::from(settings::EQ_LIMIT),
+        f32::from(gain),
+        move |value| Message::Pref(Msg::BandTo(index, settings::eq_gain(value))),
+    )
+    .step(f32::from(settings::EQ_STEP))
+    .height(Length::Fixed(150.0))
+    .class(lapin_ux_ui::slider());
+    column::with_capacity(3)
+        .spacing(6)
+        .align_x(Alignment::Center)
+        .width(Length::Fill)
+        .push(text::caption(format!("{gain:+} dB")))
+        .push(lapin_ux_ui::a11y::group(format!("{name} gain"), container(slider).height(Length::Fixed(150.0)).align_x(Alignment::Center)))
+        .push(text::caption(name))
         .into()
 }
 
@@ -389,20 +430,27 @@ impl App {
                 self.prefs.capturing = None;
             }
             Msg::Cycle(which) => self.cycle(which),
-            Msg::Flip(flag) => self.change_settings(|s| {
-                let value = match flag {
-                    Flag::Resume => &mut s.resume,
-                    Flag::Normalise => &mut s.normalise,
-                    Flag::SystemFont => &mut s.sub_system_font,
-                    Flag::SubAutoload => &mut s.sub_autoload,
-                    Flag::Equaliser => &mut s.equaliser,
-                    Flag::Gapless => &mut s.gapless,
-                };
-                *value = !*value;
-            }),
-            Msg::Band(i, dir) => self.change_settings(|s| {
-                if let Some(gain) = s.eq_gains.get_mut(i) {
-                    *gain = settings::eq_step(*gain, dir);
+            Msg::Flip(flag) => {
+                if flag == Flag::Gapless {
+                    // a song handed over ahead of time would still follow without a gap
+                    self.forget_preload();
+                }
+                self.change_settings(|s| {
+                    let value = match flag {
+                        Flag::Resume => &mut s.resume,
+                        Flag::Normalise => &mut s.normalise,
+                        Flag::SystemFont => &mut s.sub_system_font,
+                        Flag::SubAutoload => &mut s.sub_autoload,
+                        Flag::Equaliser => &mut s.equaliser,
+                        Flag::Gapless => &mut s.gapless,
+                    };
+                    *value = !*value;
+                });
+            }
+            Msg::BandTo(i, gain) => self.change_settings(|s| {
+                // the bands are dimmed while the equaliser is off, so their sliders do nothing then
+                if let (true, Some(band)) = (s.equaliser, s.eq_gains.get_mut(i)) {
+                    *band = gain.clamp(-settings::EQ_LIMIT, settings::EQ_LIMIT);
                 }
             }),
             Msg::FlatBands => self.change_settings(|s| s.eq_gains = [0; 10]),
@@ -499,16 +547,18 @@ impl App {
 
     pub(super) fn settings_page(&self) -> Element<'_, Message> {
         let page = self.prefs.page;
-        let mut tabs = row::with_capacity(PAGES.len()).spacing(4);
+        let mut cats = column::with_capacity(PAGES.len()).spacing(2);
         for (p, name) in PAGES {
-            tabs = tabs.push(
+            cats = cats.push(
                 button::custom(text::body(name))
+                    .width(Length::Fill)
                     .padding([6, 12])
-                    .class(lapin_ux_ui::nav_item(p == page))
+                    .class(crate::palette::category(p == page))
                     .on_press(Message::Pref(Msg::Page(p))),
             );
         }
-        let mut col = column::with_capacity(24).spacing(10).padding(16).push(text::title3("Settings")).push(tabs.wrap());
+        let mut col = column::with_capacity(24).spacing(10).push(crate::palette::h1("Settings"));
+        let mut body = column::with_capacity(24).spacing(8);
         for part in match page {
             SettingsPage::Playback => self.playback_settings(),
             SettingsPage::Audio => self.audio_settings(),
@@ -519,9 +569,16 @@ impl App {
             SettingsPage::Keys => self.key_settings(),
             SettingsPage::Advanced => self.advanced_settings(),
         } {
-            col = col.push(part);
+            body = body.push(part);
         }
-        scrollable(container(lapin_ux_ui::a11y::group("Settings", col)).max_width(640)).height(Length::Fill).into()
+        // Categories on the left, the chosen page beside them, as in the prototype.
+        let split = row::with_capacity(2)
+            .spacing(16)
+            .align_y(Alignment::Start)
+            .push(container(lapin_ux_ui::a11y::group("Settings categories", cats)).width(Length::Fixed(170.0)))
+            .push(container(body).width(Length::Fill).max_width(640));
+        col = col.push(split);
+        scrollable(container(lapin_ux_ui::a11y::group("Settings", col.padding(16))).max_width(826)).height(Length::Fill).into()
     }
 
     fn playback_settings(&self) -> Vec<Element<'_, Message>> {
@@ -532,7 +589,7 @@ impl App {
             choice("Speed new files start at", &video::speed_label(s.speed()), Choice::Speed),
             choice("Volume matching (ReplayGain)", settings::REPLAYGAIN[settings::index_of(&settings::REPLAYGAIN, &s.replaygain)].0, Choice::ReplayGain),
             heading("History"),
-            button::standard("Clear what I have played").on_press(Message::ResetPlays).into(),
+            crate::palette::plain("Clear what I have played").on_press(Message::ResetPlays).into(),
             note("This also forgets where videos were stopped."),
         ]
     }
@@ -548,7 +605,7 @@ impl App {
                 button::custom(text::body(desc.as_str()))
                     .width(Length::Fill)
                     .padding([6, 12])
-                    .class(lapin_ux_ui::nav_item(*name == self.device))
+                    .class(crate::palette::nav(*name == self.device))
                     .on_press(Message::SetDevice(name.clone()))
                     .into(),
             );
@@ -558,10 +615,11 @@ impl App {
         out.push(toggle("Play songs one after another without a gap", s.gapless, Message::Pref(Msg::Flip(Flag::Gapless))));
         out.push(heading("Equaliser"));
         out.push(toggle("Use the equaliser", s.equaliser, Message::Pref(Msg::Flip(Flag::Equaliser))));
-        for (i, (_, name)) in settings::EQ_BANDS.iter().enumerate() {
-            out.push(step_row(*name, format!("{:+} dB", s.eq_gains[i].clamp(-settings::EQ_LIMIT, settings::EQ_LIMIT)), move |dir| Msg::Band(i, dir)));
-        }
-        out.push(button::standard("Set every band flat").on_press(Message::Pref(Msg::FlatBands)).into());
+        let bands = settings::EQ_BANDS.iter().enumerate().fold(row::with_capacity(settings::EQ_BANDS.len()).spacing(4), |bands, (i, (_, name))| {
+            bands.push(band(i, name, s.eq_gains[i]))
+        });
+        out.push(lapin_ux_ui::a11y::group("Equaliser bands", container(bands).width(Length::Fill).padding([14, 10, 12, 10]).class(palette::card())).into());
+        out.push(crate::palette::plain("Set every band flat").on_press(Message::Pref(Msg::FlatBands)).into());
         out
     }
 
@@ -572,7 +630,7 @@ impl App {
             toggle("Send video straight to the screen (experimental)", s.direct_video, Message::Toggle(Switch::DirectVideo)),
             note("Needs the graphics card switch above. Turn it off if video looks wrong. While it works, Video scaling has no effect."),
             toggle("Smooth interlaced video", s.deinterlace, Message::Toggle(Switch::Deinterlace)),
-            cycle_row("Video scaling", video::SCALINGS[video::scaling_index(&s.scaling)].0.to_string(), Message::CycleScaling),
+            pick("Video scaling", video::SCALINGS[video::scaling_index(&s.scaling)].0.to_string(), Message::CycleScaling),
             choice("Picture shape", video::ASPECTS[settings::index_of(&video::ASPECTS, &s.aspect)].0, Choice::Aspect),
             heading("Colour"),
         ];
@@ -587,9 +645,9 @@ impl App {
         });
         let mut folder = row::with_capacity(2)
             .spacing(8)
-            .push(button::standard("Choose folder").name("Choose the screenshot folder").on_press(Message::Do(Action::Pick(pick::Job::ShotFolder))));
+            .push(crate::palette::plain("Choose folder").name("Choose the screenshot folder").on_press(Message::Do(Action::Pick(pick::Job::ShotFolder))));
         if !s.shot_folder.is_empty() {
-            folder = folder.push(button::standard("Use Pictures/Screenshots").on_press(Message::Pref(Msg::UsualShotFolder)));
+            folder = folder.push(crate::palette::plain("Use Pictures/Screenshots").on_press(Message::Pref(Msg::UsualShotFolder)));
         }
         out.push(folder.into());
         out.push(choice("Picture type", settings::SHOT_FORMATS[settings::index_of(&settings::SHOT_FORMATS, &s.shot_format)].0, Choice::ShotFormat));
@@ -618,15 +676,15 @@ impl App {
         for (i, folder) in roots.into_iter().enumerate() {
             let mut line = row::with_capacity(2).spacing(8).align_y(Alignment::Center).push(text::body(folder).width(Length::Fill));
             if !s.folders.is_empty() {
-                line = line.push(button::standard("Remove").name(format!("Remove folder {}", i + 1)).on_press(Message::RemoveFolder(i)));
+                line = line.push(crate::palette::plain("Remove").name(format!("Remove folder {}", i + 1)).on_press(Message::RemoveFolder(i)));
             }
             out.push(line.into());
         }
         out.push(
             row::with_capacity(2)
                 .spacing(8)
-                .push(button::standard("Add a folder").on_press(Message::Do(Action::Pick(pick::Job::LibraryFolder))))
-                .push(button::standard("Look again").on_press(Message::Rescan))
+                .push(crate::palette::plain("Add a folder").on_press(Message::Do(Action::Pick(pick::Job::LibraryFolder))))
+                .push(crate::palette::plain("Look again").on_press(Message::Rescan))
                 .into(),
         );
         out.push(heading("Titles and pictures"));
@@ -669,12 +727,12 @@ impl App {
                     .push(text::body(shortcut.label).width(Length::Fill))
                     .push(text::body(key))
                     .push(
-                        button::standard("Change")
+                        crate::palette::plain("Change")
                             .name(format!("Change the key for {}", shortcut.label))
                             .on_press(Message::Pref(Msg::ChangeKey(shortcut.id))),
                     )
                     .push(
-                        button::standard("Reset")
+                        crate::palette::plain("Reset")
                             .name(format!("Reset the key for {}", shortcut.label))
                             .on_press(Message::Pref(Msg::ResetKey(shortcut.id))),
                     )
@@ -693,7 +751,7 @@ impl App {
                     .spacing(8)
                     .align_y(Alignment::Center)
                     .push(text::body(line.as_str()).width(Length::Fill))
-                    .push(button::standard("Remove").name(format!("Remove option {}", i + 1)).on_press(Message::Pref(Msg::RemoveLine(i))))
+                    .push(crate::palette::plain("Remove").name(format!("Remove option {}", i + 1)).on_press(Message::Pref(Msg::RemoveLine(i))))
                     .into(),
             );
         }
@@ -706,10 +764,10 @@ impl App {
                         .on_submit(|_| Message::Pref(Msg::AddLine))
                         .width(Length::Fill),
                 )
-                .push(button::standard("Add").name("Add the option").on_press(Message::Pref(Msg::AddLine)))
+                .push(crate::palette::plain("Add").name("Add the option").on_press(Message::Pref(Msg::AddLine)))
                 .into(),
         );
-        out.push(button::standard("Copy my mpv settings").on_press(Message::Pref(Msg::ImportConf)).into());
+        out.push(crate::palette::plain("Copy my mpv settings").on_press(Message::Pref(Msg::ImportConf)).into());
         out.push(note("Reads your mpv.conf and adds its options here. The file is not changed."));
         out.push(note("A removed option takes full effect the next time Media Player starts."));
         out

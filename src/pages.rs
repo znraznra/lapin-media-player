@@ -10,8 +10,10 @@ use crate::playlists::Song;
 
 /// The side of a cover on a card.
 const CARD: f32 = 150.0;
+/// The picture inside a card, leaving the prototype's 6 px inset on each side.
+const PICTURE: f32 = 138.0;
 /// The side of the cover at the top of an album page.
-const COVER: f32 = 200.0;
+const COVER: f32 = 138.0;
 /// Cards on one shelf.
 const SHELF: usize = 12;
 /// Songs listed on a long page.
@@ -22,6 +24,28 @@ const ALBUM_SHELF: usize = 60;
 const NO_MUSIC: &str = "No music found yet. Put music in your Music folder, in folders named Artist/Album.";
 const NO_TAGS: &str = "These lists come from the details inside your music files. Turn on \"Read titles, artists and albums from the files\" in Settings.";
 const GONE: &str = "This is no longer in your library.";
+
+/// Song list columns, as in the prototype: number, title, album, time, buttons.
+const LEAD_W: f32 = 32.0;
+const TIME_W: f32 = 60.0;
+const TRAIL_W: f32 = 68.0;
+
+/// Column labels above a song list, lined up with the rows below.
+fn song_heading<'a>(numbered: bool) -> Element<'a, Message> {
+    let labels = row::with_capacity(4)
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .push(container(text::caption(if numbered { "#" } else { "" })).width(Length::Fixed(LEAD_W)))
+        .push(text::caption("Title").width(Length::FillPortion(3)))
+        .push(text::caption("Album").width(Length::FillPortion(2)))
+        .push(text::caption("Time").width(Length::Fixed(TIME_W)));
+    row::with_capacity(2)
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .push(container(labels).padding([4, 10]).width(Length::Fill))
+        .push(widget::Space::new().width(Length::Fixed(TRAIL_W)))
+        .into()
+}
 
 /// A page opened on top of a sidebar section.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,41 +81,58 @@ impl From<&Song> for Item {
 
 /// One line of the sidebar.
 fn side_entry<'a>(icon_name: &'static str, label: String, selected: bool, message: Message) -> Element<'a, Message> {
-    let content = row::with_capacity(2).spacing(12).align_y(Alignment::Center).push(icon::from_name(icon_name).size(16)).push(text::body(label));
-    button::custom(content).width(Length::Fill).padding([8, 12]).class(lapin_ux_ui::nav_item(selected)).on_press(message).into()
+    let glyph = crate::icons::icon(icon_name, 16).class(theme::Svg::custom(move |t| cosmic::widget::svg::Style {
+        color: Some(if selected { t.cosmic().accent_color().into() } else { palette::dim() }),
+    }));
+    let content = row::with_capacity(2).spacing(10).align_y(Alignment::Center).push(glyph).push(text::body(label));
+    button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::nav(selected)).on_press(message).into()
 }
 
 fn plural(n: usize, word: &str) -> String {
     if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
+/// A square with no picture: a gradient picked from its name, so one album keeps one look.
+fn tile<'a>(seed: &str, side: f32, icon_name: &'static str, icon_size: u16) -> Element<'a, Message> {
+    container(lapin_ux_ui::a11y::hidden(crate::icons::cover(icon_name, icon_size)))
+        .width(Length::Fixed(side))
+        .height(Length::Fixed(side))
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .class(palette::cover(seed, 8.0))
+        .into()
+}
+
+/// Cut a card's line short with "…" instead of wrapping it.
+const ONE_LINE: cosmic::iced::core::text::Ellipsize = cosmic::iced::core::text::Ellipsize::End(cosmic::iced::core::text::EllipsizeHeightLimit::Lines(1));
+
 /// A cover with two lines of text under it.
-fn card<'a>(cover: Option<widget::image::Handle>, fallback: &'static str, title: String, sub: String, open: Message) -> Element<'a, Message> {
+fn card<'a>(cover: Option<widget::image::Handle>, glyph: Option<&'static str>, title: String, sub: String, open: Message) -> Element<'a, Message> {
     let picture: Element<'a, Message> = match cover {
-        Some(h) => container(widget::image(h).width(Length::Fixed(CARD)).height(Length::Fixed(CARD))).class(theme::Container::Card).into(),
-        None => container(icon::from_name(fallback).size(64)).center_x(Length::Fixed(CARD)).padding([24, 0]).class(theme::Container::Card).into(),
+        Some(h) => container(widget::image(h).width(Length::Fixed(PICTURE)).height(Length::Fixed(PICTURE)).border_radius([8.0; 4])).into(),
+        // the gradient with the player's own glyph: a note, or the folder's
+        None => tile(&title, PICTURE, glyph.unwrap_or("audio-x-generic-symbolic"), 48),
     };
     let face = column::with_capacity(3)
-        .spacing(6)
-        .align_x(Alignment::Center)
-        .push(picture)
-        .push(text::body(title).width(Length::Fixed(CARD)))
-        .push(text::caption(sub).width(Length::Fixed(CARD)));
-    button::custom(face).padding(4).class(theme::Button::Text).on_press(open).into()
+        .width(Length::Fixed(PICTURE))
+        .push(container(picture).padding([0, 0, 6, 0]))
+        .push(palette::strong(title).width(Length::Fixed(PICTURE)).ellipsize(ONE_LINE))
+        .push(palette::caption(sub).width(Length::Fixed(PICTURE)).ellipsize(ONE_LINE));
+    button::custom(face).width(Length::Fixed(CARD)).padding(6).class(palette::card_button()).on_press(open).into()
 }
 
 /// Cards that wrap, filling the page.
 fn grid<'a>(cards: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    scrollable(container(widget::flex_row(cards).row_spacing(12).column_spacing(12)).padding(16)).height(Length::Fill).into()
+    scrollable(container(widget::flex_row(cards).row_spacing(16).column_spacing(16)).padding([4, 16, 16, 16])).height(Length::Fill).into()
 }
 
 /// A titled row of cards that scrolls sideways, with "See all" at its end.
 fn shelf_row<'a>(title: &'static str, cards: Vec<Element<'a, Message>>, see_all: Option<Message>) -> Element<'a, Message> {
-    let mut head = row::with_capacity(2).align_y(Alignment::Center).push(text::title3(title).width(Length::Fill));
+    let mut head = row::with_capacity(2).align_y(Alignment::Center).push(palette::h2(title).width(Length::Fill));
     if let Some(m) = see_all {
-        head = head.push(button::text("See all").trailing_icon(icon::from_name("go-next-symbolic").handle()).on_press(m));
+        head = head.push(button::text("See all").padding([4, 10]).class(palette::btn(false)).on_press(m));
     }
-    let mut line = row::with_capacity(cards.len()).spacing(12);
+    let mut line = row::with_capacity(cards.len()).spacing(16);
     for c in cards {
         line = line.push(c);
     }
@@ -116,9 +157,9 @@ fn play_actions<'a>(items: Arc<Vec<Item>>) -> Option<Element<'a, Message>> {
     Some(
         row::with_capacity(3)
             .spacing(8)
-            .push(button::suggested("Play").on_press(Message::PlayList(items.clone(), 0)))
-            .push(button::standard("Shuffle").on_press(Message::PlayShuffled(items)))
-            .push(button::standard("Add to playlist").on_press(Message::AddToPlaylist(songs)))
+            .push(crate::palette::primary("Play").on_press(Message::PlayList(items.clone(), 0)))
+            .push(crate::palette::plain("Shuffle").on_press(Message::PlayShuffled(items)))
+            .push(crate::palette::plain("Add to playlist").on_press(Message::AddToPlaylist(songs)))
             .into(),
     )
 }
@@ -220,9 +261,9 @@ impl App {
         let mut choices: Vec<Element<'_, Message>> = Vec::with_capacity(self.playlists.lists.len() + 3);
         choices.push(text::body(format!("Add {} to:", plural(songs.len(), "song"))).into());
         for p in &self.playlists.lists {
-            choices.push(button::standard(p.name.clone()).on_press(Message::AddTo(p.id)).into());
+            choices.push(crate::palette::plain(p.name.clone()).on_press(Message::AddTo(p.id)).into());
         }
-        choices.push(button::suggested("New playlist...").on_press(Message::AddToNew).into());
+        choices.push(crate::palette::primary("New playlist...").on_press(Message::AddToNew).into());
         choices.push(button::text("Cancel").on_press(Message::CancelAdd).into());
         Some(container(widget::flex_row(choices).row_spacing(8).column_spacing(8)).padding([6, 12]).into())
     }
@@ -232,9 +273,18 @@ impl App {
     pub(super) fn sidebar(&self) -> Element<'_, Message> {
         let in_playlist = matches!(self.pages.first(), Some(Page::Playlist(_)));
         let entry = |s: Section| side_entry(s.icon(), s.label().to_string(), self.section == s && !in_playlist, Message::Show(s));
-        let heading = |t: &'static str| container(text::caption(t)).padding([8, 12, 2, 12]);
+        let heading = |t: &'static str| container(palette::caption(t)).padding([8, 12, 2, 12]);
         let mut nav = column::with_capacity(20 + self.playlists.lists.len()).spacing(2);
-        nav = nav.push(text_input::search_input("Search", &self.search).on_input(Message::Search).on_clear(Message::Search(String::new())));
+        // the theme's magnifier and clear icons swapped for the player's own
+        let mut search = text_input::search_input("Search", &self.search)
+            .on_input(Message::Search)
+            .leading_icon(container(crate::icons::icon("system-search-symbolic", 16)).padding(8).into())
+            .style(palette::search_field());
+        if !self.search.is_empty() {
+            let clear = button::custom(crate::icons::icon("edit-clear-symbolic", 16)).padding(8).class(theme::Button::Icon).name("Clear the search").on_press(Message::Search(String::new()));
+            search = search.trailing_icon(clear.into());
+        }
+        nav = nav.push(container(search).padding([0, 0, 6, 0]));
         nav = nav.push(entry(Section::ListenNow));
         nav = nav.push(heading("Browse"));
         for s in [Section::Genres, Section::Years, Section::Composers, Section::Folders] {
@@ -251,7 +301,8 @@ impl App {
             nav = nav.push(side_entry("view-list-symbolic", p.name.clone(), open, Message::Open(Page::Playlist(p.id))));
         }
         nav = nav.push(side_entry("list-add-symbolic", "New playlist".to_string(), false, Message::NewPlaylist));
-        let page = column::with_capacity(2).push(scrollable(nav).height(Length::Fill)).push(entry(Section::Settings));
+        let settings = container(entry(Section::Settings)).padding([8, 0, 0, 0]);
+        let page = column::with_capacity(3).push(scrollable(nav).height(Length::Fill)).push(palette::line()).push(settings);
         container(lapin_ux_ui::a11y::group("Library", page)).width(Length::Fixed(230.0)).padding(8).into()
     }
 
@@ -262,9 +313,15 @@ impl App {
         let mut head = row::with_capacity(3).spacing(12).align_y(Alignment::Center);
         let root_playlist = self.pages.len() == 1 && matches!(self.pages[0], Page::Playlist(_));
         if !self.pages.is_empty() && !root_playlist {
-            head = head.push(button::icon(icon::from_name("go-previous-symbolic")).name("Back").on_press(Message::Back));
+            head = head.push(
+                button::custom(crate::icons::icon("go-previous-symbolic", 16))
+                    .padding(6)
+                    .class(palette::flat())
+                    .name("Back")
+                    .on_press(Message::Back),
+            );
         }
-        head = head.push(text::title2(title).width(Length::Fill));
+        head = head.push(palette::h1(title).width(Length::Fill));
         if let Some(extra) = extra {
             head = head.push(extra);
         }
@@ -297,11 +354,11 @@ impl App {
 
     fn album_card<'a>(&'a self, album: &'a Album) -> Element<'a, Message> {
         let sub = if album.artist.is_empty() { plural(album.tracks.len(), "song") } else { album.artist.clone() };
-        card(self.cover_of(&album.tracks), "media-optical-symbolic", album.key.name.clone(), sub, Message::Open(Page::Album(album.key.clone())))
+        card(self.cover_of(&album.tracks), None, album.key.name.clone(), sub, Message::Open(Page::Album(album.key.clone())))
     }
 
     fn artist_card<'a>(&'a self, artist: &'a Group) -> Element<'a, Message> {
-        card(self.cover_of(&artist.tracks), "avatar-default-symbolic", artist.name.clone(), plural(artist.tracks.len(), "song"), Message::Open(Page::Artist(artist.name.clone())))
+        card(self.cover_of(&artist.tracks), None, artist.name.clone(), plural(artist.tracks.len(), "song"), Message::Open(Page::Artist(artist.name.clone())))
     }
 
     /// A card per song. Each plays the list from its own place.
@@ -310,7 +367,7 @@ impl App {
         self.tracks_at(songs)
             .into_iter()
             .enumerate()
-            .map(|(i, t)| card(self.cover_of(&[songs[i]]), "audio-x-generic-symbolic", t.title.clone(), t.artist.clone(), Message::PlayList(items.clone(), i)))
+            .map(|(i, t)| card(self.cover_of(&[songs[i]]), None, t.title.clone(), t.artist.clone(), Message::PlayList(items.clone(), i)))
             .collect()
     }
 
@@ -318,32 +375,41 @@ impl App {
         self.playing.as_ref().is_some_and(|p| p.target == target)
     }
 
-    /// Songs as lines, with their track numbers on an album page.
+    /// Songs as lines: number, title and artist, album, time, then the favourite
+    /// and add buttons. Track numbers replace the row number on an album page.
     fn song_column<'a>(&'a self, tracks: &[&'a Track], numbered: bool) -> Element<'a, Message> {
         let items: Arc<Vec<Item>> = Arc::new(tracks.iter().map(|&t| Item::from(t)).collect());
-        let mut col = column::with_capacity(tracks.len()).spacing(2);
+        let mut col = column::with_capacity(tracks.len() + 1).spacing(2).push(song_heading(numbered));
         for (i, &t) in tracks.iter().enumerate() {
             let lead: Element<'a, Message> = if numbered {
                 let n = if t.meta.number > 0 { t.meta.number as usize } else { i + 1 };
-                text::body(n.to_string()).width(Length::Fixed(28.0)).into()
+                container(text::body(n.to_string())).width(Length::Fixed(LEAD_W)).into()
             } else {
-                icon::from_name(if t.kind == Kind::Video { "video-x-generic-symbolic" } else { "audio-x-generic-symbolic" }).size(16).into()
+                let kind = if t.kind == Kind::Video { "video-x-generic-symbolic" } else { "audio-x-generic-symbolic" };
+                container(crate::icons::icon(kind, 16)).width(Length::Fixed(LEAD_W)).into()
             };
-            let sub = if t.artist.is_empty() { String::new() } else { format!("{} - {}", t.artist, t.album).trim_end_matches(" - ").to_string() };
-            let content = row::with_capacity(3)
+            let title = row::with_capacity(2)
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(text::body(t.title.clone()))
+                .push(text::caption(t.artist.clone()));
+            let time = if t.meta.duration > 0 { crate::fmt_time(f64::from(t.meta.duration)) } else { String::new() };
+            let content = row::with_capacity(4)
                 .spacing(12)
                 .align_y(Alignment::Center)
                 .push(lead)
-                .push(text::body(t.title.clone()).width(Length::FillPortion(3)))
-                .push(text::caption(sub).width(Length::FillPortion(2)));
+                .push(container(title).width(Length::FillPortion(3)).clip(true))
+                .push(text::caption(t.album.clone()).width(Length::FillPortion(2)))
+                .push(text::caption(time).width(Length::Fixed(TIME_W)));
             let key = t.path.to_string_lossy().into_owned();
             let fav = self.favourites.contains(&key);
-            let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(lapin_ux_ui::nav_item(self.is_playing(&items[i].target))).on_press(Message::PlayList(items.clone(), i));
-            let star = button::icon(icon::from_name(if fav { "starred-symbolic" } else { "non-starred-symbolic" }))
+            let play = button::custom(content).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&items[i].target), false)).on_press(Message::PlayList(items.clone(), i));
+            let star = button::icon(crate::icons::get(if fav { "starred-symbolic" } else { "non-starred-symbolic" }))
                 .name(if fav { "Remove from favourites" } else { "Add to favourites" })
                 .on_press(Message::ToggleFavourite(key));
-            let add = button::icon(icon::from_name("list-add-symbolic")).name("Add to playlist").on_press(Message::AddToPlaylist(vec![Song::from(t)]));
-            col = col.push(row::with_capacity(3).spacing(4).align_y(Alignment::Center).push(play).push(star).push(add));
+            let add = button::icon(crate::icons::get("list-add-symbolic")).name("Add to playlist").on_press(Message::AddToPlaylist(vec![Song::from(t)]));
+            let trail = row::with_capacity(2).spacing(4).align_y(Alignment::Center).push(star).push(add);
+            col = col.push(row::with_capacity(2).spacing(4).align_y(Alignment::Center).push(play).push(container(trail).width(Length::Fixed(TRAIL_W))));
         }
         col.into()
     }
@@ -352,7 +418,7 @@ impl App {
         if tracks.is_empty() {
             return self.empty(if self.scanning { "Looking for your music and videos..." } else { "Nothing here yet. Put music in your Music folder or videos in Videos, or use File > Open." });
         }
-        scrollable(container(self.song_column(&tracks, false)).padding([0, 8])).height(Length::Fill).into()
+        scrollable(container(self.song_column(&tracks, false)).padding([0, 16])).height(Length::Fill).into()
     }
 
     pub(super) fn visible_tracks(&self, kind: Kind) -> Vec<&Track> {
@@ -418,9 +484,9 @@ impl App {
         let title = self.section.label().to_string();
         match self.section {
             Section::ListenNow => self.listen_now(),
-            Section::Genres => self.groups(title, &self.catalog.genres, "folder-music-symbolic", |g| Page::Genre(g.name.clone())),
-            Section::Years => self.groups(title, &self.catalog.years, "x-office-calendar-symbolic", |g| Page::Year(g.name.parse().unwrap_or(0))),
-            Section::Composers => self.groups(title, &self.catalog.composers, "avatar-default-symbolic", |g| Page::Composer(g.name.clone())),
+            Section::Genres => self.groups(title, &self.catalog.genres, |g| Page::Genre(g.name.clone())),
+            Section::Years => self.groups(title, &self.catalog.years, |g| Page::Year(g.name.parse().unwrap_or(0))),
+            Section::Composers => self.groups(title, &self.catalog.composers, |g| Page::Composer(g.name.clone())),
             Section::Folders => self.titled(title, None, self.library_folders()),
             Section::RecentlyAdded => self.titled(title, None, self.recently_added()),
             Section::Artists => {
@@ -446,14 +512,14 @@ impl App {
     }
 
     /// Genres, years and composers, which only the files themselves know.
-    fn groups<'a>(&'a self, title: String, groups: &'a [Group], fallback: &'static str, page: impl Fn(&Group) -> Page) -> Element<'a, Message> {
+    fn groups<'a>(&'a self, title: String, groups: &'a [Group], page: impl Fn(&Group) -> Page) -> Element<'a, Message> {
         let content = if !self.settings.use_tags {
             self.empty(NO_TAGS)
         } else {
             let cards: Vec<_> = groups
                 .iter()
                 .filter(|g| self.shows(&g.tracks))
-                .map(|g| card(self.cover_of(&g.tracks), fallback, g.name.clone(), plural(g.tracks.len(), "song"), Message::Open(page(g))))
+                .map(|g| card(self.cover_of(&g.tracks), None, g.name.clone(), plural(g.tracks.len(), "song"), Message::Open(page(g))))
                 .collect();
             if cards.is_empty() {
                 self.empty(if self.scanning { "Looking for your music..." } else { "None of your music says yet." })
@@ -465,7 +531,7 @@ impl App {
     }
 
     fn folder_card<'a>(dir: &Path, name: String, songs: usize) -> Element<'a, Message> {
-        card(None, "folder-symbolic", name, plural(songs, "song"), Message::Open(Page::Folder(dir.to_path_buf())))
+        card(None, Some("folder-symbolic"), name, plural(songs, "song"), Message::Open(Page::Folder(dir.to_path_buf())))
     }
 
     fn library_folders(&self) -> Element<'_, Message> {
@@ -488,7 +554,7 @@ impl App {
             parts.push(shelf_row("Albums", albums, None));
         }
         if !songs.is_empty() {
-            parts.push(column::with_capacity(2).spacing(8).push(text::title3("Songs")).push(self.song_column(&self.tracks_at(&songs), false)).into());
+            parts.push(column::with_capacity(2).spacing(8).push(palette::h2("Songs")).push(self.song_column(&self.tracks_at(&songs), false)).into());
         }
         if parts.is_empty() {
             return self.empty(if self.scanning { "Looking for your music..." } else { NO_MUSIC });
@@ -500,7 +566,7 @@ impl App {
         let mut parts: Vec<Element<'_, Message>> = Vec::new();
         let favourites: Vec<_> = self.stations.iter().enumerate().filter(|(_, s)| s.favourite).collect();
         if !favourites.is_empty() {
-            let mut col = column::with_capacity(favourites.len() + 1).spacing(2).push(text::title3("Favourite stations"));
+            let mut col = column::with_capacity(favourites.len() + 1).spacing(2).push(palette::h2("Favourite stations"));
             for (i, s) in favourites {
                 col = col.push(side_entry("network-wireless-symbolic", s.name.clone(), false, Message::PlayStation(i)));
             }
@@ -525,7 +591,7 @@ impl App {
         } else {
             stack(parts)
         };
-        let settings = button::icon(icon::from_name("preferences-system-symbolic")).name("Settings").on_press(Message::Show(Section::Settings));
+        let settings = button::icon(crate::icons::get("preferences-system-symbolic")).name("Settings").on_press(Message::Show(Section::Settings));
         self.titled("Listen Now".to_string(), Some(settings.into()), content)
     }
 
@@ -566,8 +632,8 @@ impl App {
 
     fn album_page<'a>(&'a self, album: &'a Album) -> Element<'a, Message> {
         let picture: Element<'a, Message> = match self.cover_of(&album.tracks) {
-            Some(h) => container(widget::image(h).width(Length::Fixed(COVER)).height(Length::Fixed(COVER))).class(theme::Container::Card).into(),
-            None => container(icon::from_name("media-optical-symbolic").size(96)).center_x(Length::Fixed(COVER)).padding([48, 0]).class(theme::Container::Card).into(),
+            Some(h) => container(widget::image(h).width(Length::Fixed(COVER)).height(Length::Fixed(COVER))).class(palette::card()).into(),
+            None => tile(&album.key.name, COVER, "media-optical-symbolic", 64),
         };
         let mut about = column::with_capacity(3).spacing(8);
         if catalog::group(&self.catalog.artists, &album.artist).is_some() {
@@ -610,7 +676,7 @@ impl App {
         parts.extend(play_actions(self.items_of(&catalog::under(&self.tracks, dir))));
         if !folders.is_empty() {
             let cards = folders.iter().map(|(d, n)| Self::folder_card(d, name(d), *n)).collect();
-            parts.push(widget::flex_row(cards).row_spacing(12).column_spacing(12).into());
+            parts.push(widget::flex_row(cards).row_spacing(16).column_spacing(16).into());
         }
         if !songs.is_empty() {
             parts.push(self.limited(&songs, false));
@@ -638,12 +704,12 @@ impl App {
         let mut actions = row::with_capacity(4).spacing(8);
         if !items.is_empty() {
             actions = actions
-                .push(button::suggested("Play").on_press(Message::PlayList(items.clone(), 0)))
-                .push(button::standard("Shuffle").on_press(Message::PlayShuffled(items.clone())));
+                .push(crate::palette::primary("Play").on_press(Message::PlayList(items.clone(), 0)))
+                .push(crate::palette::plain("Shuffle").on_press(Message::PlayShuffled(items.clone())));
         }
         actions = actions
-            .push(button::standard("Rename").on_press(Message::RenamePlaylist(id)))
-            .push(button::standard("Delete").on_press(Message::AskDeletePlaylist(id)));
+            .push(crate::palette::plain("Rename").on_press(Message::RenamePlaylist(id)))
+            .push(crate::palette::plain("Delete").on_press(Message::AskDeletePlaylist(id)));
         let mut parts: Vec<Element<'_, Message>> = vec![actions.into()];
         if self.confirm_delete == Some(id) {
             parts.push(
@@ -652,7 +718,7 @@ impl App {
                     .align_y(Alignment::Center)
                     .push(text::body("Delete this playlist? Your files are not removed."))
                     .push(button::destructive("Delete").on_press(Message::DeletePlaylist(id)))
-                    .push(button::standard("Keep").on_press(Message::KeepPlaylist))
+                    .push(crate::palette::plain("Keep").on_press(Message::KeepPlaylist))
                     .into(),
             );
         }
@@ -665,17 +731,42 @@ impl App {
                 let content = row::with_capacity(3)
                     .spacing(12)
                     .align_y(Alignment::Center)
-                    .push(icon::from_name(if song.video { "video-x-generic-symbolic" } else { "audio-x-generic-symbolic" }).size(16))
+                    .push(crate::icons::icon(if song.video { "video-x-generic-symbolic" } else { "audio-x-generic-symbolic" }, 16))
                     .push(text::body(song.title.clone()).width(Length::FillPortion(3)))
                     .push(text::caption(song.artist.clone()).width(Length::FillPortion(2)));
-                let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(lapin_ux_ui::nav_item(self.is_playing(&song.target))).on_press(Message::PlayList(items.clone(), i));
-                let up = button::icon(icon::from_name("go-up-symbolic")).name("Move up").on_press_maybe((i > 0).then_some(Message::MoveSong(id, i, true)));
-                let down = button::icon(icon::from_name("go-down-symbolic")).name("Move down").on_press_maybe((i < last).then_some(Message::MoveSong(id, i, false)));
-                let remove = button::icon(icon::from_name("list-remove-symbolic")).name("Remove from playlist").on_press(Message::RemoveSong(id, i));
+                let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::row(self.is_playing(&song.target), false)).on_press(Message::PlayList(items.clone(), i));
+                let up = button::icon(crate::icons::get("go-up-symbolic")).name("Move up").on_press_maybe((i > 0).then_some(Message::MoveSong(id, i, true)));
+                let down = button::icon(crate::icons::get("go-down-symbolic")).name("Move down").on_press_maybe((i < last).then_some(Message::MoveSong(id, i, false)));
+                let remove = button::icon(crate::icons::get("list-remove-symbolic")).name("Remove from playlist").on_press(Message::RemoveSong(id, i));
                 col = col.push(row::with_capacity(4).spacing(4).align_y(Alignment::Center).push(play).push(up).push(down).push(remove));
             }
             parts.push(col.into());
         }
         self.titled(list.name.clone(), None, stack(parts))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_name_gets_the_same_tint() {
+        assert_eq!(palette::cover_colours("Kind of Blue"), palette::cover_colours("Kind of Blue"));
+    }
+
+    #[test]
+    fn different_names_usually_get_different_tints() {
+        assert_ne!(palette::cover_colours("Kind of Blue"), palette::cover_colours("Abbey Road"));
+    }
+
+    #[test]
+    fn tints_are_valid_colours() {
+        for name in ["", "a", "Unknown artist", "日本語"] {
+            let (top, bottom) = palette::cover_colours(name);
+            for channel in [top.r, top.g, top.b, bottom.r, bottom.g, bottom.b] {
+                assert!((0.0..=1.0).contains(&channel), "{name}: {channel}");
+            }
+        }
     }
 }

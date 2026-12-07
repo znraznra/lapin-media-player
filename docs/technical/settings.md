@@ -4,10 +4,10 @@
 
 ## Settings
 
-Settings is the last item in the sidebar, and Edit > Preferences opens it too. It has a row of pages. Everything is kept in `settings.json` in the player's own folder, and nothing is shared with another app. Changes reach both engines while they run, unless noted.
+Settings is the last item in the sidebar, and Edit > Preferences opens it too. Its pages are listed on the left, with the chosen page beside them. Everything is kept in `settings.json` in the player's own folder, and nothing is shared with another app. Changes reach both engines while they run, unless noted.
 
 - **Playback.** "Continue long videos and recordings where you stopped" covers files on this computer of ten minutes or more, never web addresses or stations. Stopping in the first 30 s changes nothing, stopping in the last 30 s forgets the place. The places are kept in `positions.json`. Also the speed new files start at (50% to 200%), volume matching with ReplayGain (off, per song, per album) and "Clear what I have played", which forgets the places too.
-- **Audio.** Sound output, speakers (Automatic, Stereo, Mono, 5.1, 7.1) and "Make quiet and loud parts more even" (the `dynaudnorm` filter).
+- **Audio.** Sound output, speakers (Automatic, Stereo, Mono, 5.1, 7.1), "Make quiet and loud parts more even" (the `dynaudnorm` filter), and the equaliser: "Use the equaliser" turns on ten bands from -12 to +12 dB, each a vertical slider that moves in 2 dB steps, and "Set every band flat" puts them back to zero. Drags are ignored while the equaliser is off.
 - **Video.** The graphics card switch, "Smooth interlaced video", scaling, picture shape and the five colour values new files start from, and screenshots: the folder (Pictures/Screenshots unless you choose another) and PNG or JPEG.
 - **Subtitles.** Use the system font, size, height on screen, text encoding, and adding subtitle files found next to a video.
 - **Library.** The folders with your music and videos (add, remove, look again), reading titles from the files and showing album pictures.

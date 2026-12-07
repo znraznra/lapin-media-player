@@ -39,7 +39,7 @@ cargo test
 
 A plain `cargo build` uses the libraries as published. The package build also applies Lapin UX's patches (screen readers, text contrast, drag and drop) to a private cargo home, so test those through `makepkg`.
 
-The window, title bar and slider widgets and the crash log come from the `lapin-ux-ui` and `lapin-ux-core` crates in Lapin UX. `Cargo.toml` pins both to one commit, and the patches are taken from that same commit, so move the two revisions together.
+The title bar label, slider widgets and the crash log come from the `lapin-ux-ui` and `lapin-ux-core` crates in Lapin UX. `Cargo.toml` pins both to one commit, and the patches are taken from that same commit, so move the two revisions together.
 
 ## Documentation
 

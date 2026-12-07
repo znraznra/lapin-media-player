@@ -12,7 +12,7 @@ The menu bar has File, Edit, Media, View, Controls, Playlist, Window and Help (`
 - **View:** library, now playing, video, mini player, full screen, show or hide the sidebar and the queue, output device, statistics.
 - **Controls:** play, stop, previous, next, jumps of 10 seconds and 1 minute, go to a time, chapters, speed, A-B loop, repeat, shuffle, frame steps, volume and mute, audio and subtitle tracks, add a subtitle file, audio and subtitle delay.
 - **Playlist:** new playlist, add to a playlist, import a playlist file, save the queue, play next, play later, clear the queue.
-- **Window:** minimise, maximise, mini player, full screen, close.
+- **Window:** the title bar at the top has minimise, maximise and close buttons, and dragging it moves the window (double click maximises). Also mini player and full screen.
 - **Help:** about.
 
 A right click on the video picture opens a second menu at the pointer with playback, speed, chapters, audio, subtitles and picture lists, full screen, mini player, queue, statistics, properties and show in Explorer.
