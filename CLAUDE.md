@@ -2,7 +2,7 @@
 
 The player moved here from [Lapin UX](https://github.com/znraznra/lapin-ux)
 with its history. It's still Lapin UX's media player, so the rules below carry
-over. How it works is in `docs/technical.md`.
+over. How it works is in `docs/TECHNICAL.md`.
 
 ## Wording
 

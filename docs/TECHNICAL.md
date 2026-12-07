@@ -1,0 +1,44 @@
+# Technical reference
+
+[Back to the README](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [Work log](WORKLOG.md)
+
+This is the overview of how Lapin Media Player is built and what each part does. The detail is split into one file per area under [`technical/`](technical/), so parallel changes don't collide:
+
+| Area | What it covers |
+|---|---|
+| [Engine and video](technical/engine-and-video.md) | mpv as a separate process for music and radio, libmpv for video inside the window, the graphics card routes |
+| [Library and music](technical/library-and-music.md) | Two views, music pages, playlists, how the library is built, favourites, output device, mini player |
+| [Menus, properties and tags](technical/menus-and-info.md) | The menu bar, the details panel, statistics, tag and cover editing, file dialogs |
+| [Radio](technical/radio.md) | Stations, the Radio Browser directory, retries, logos |
+| [System integration](technical/system-integration.md) | MPRIS and media keys, sleep inhibitor, default player, coexistence with Lapin UX |
+| [Settings](technical/settings.md) | Every page of the Settings screen and where its values are kept |
+| [Testing status](technical/testing-status.md) | What is compiled and unit-tested, and what still needs a real display |
+
+Open items (always on top, equaliser, gapless playback) are in the [roadmap](ROADMAP.md).
+
+## Privacy rule
+
+Nothing leaves the computer until the user asks. Playing a station, typing a web address into Open, searching or updating the station directory, and adding or saving a station that has a logo are the only actions that reach the network. The player stores its data only in its own folder, `~/.config/dev.lapinux.MediaPlayer`.
+
+## Files the player writes
+
+Everything is kept in `~/.config/dev.lapinux.MediaPlayer`, except the temporary mpv socket when `XDG_RUNTIME_DIR` is missing.
+
+| File | Holds |
+|---|---|
+| `settings.json` | Every Settings value |
+| `plays.json`, `played.json` | Play counts and the time each file was last played |
+| `playlists.json` | Playlists |
+| `favourites.json` | Favourite songs |
+| `positions.json` | Places in long files |
+| `tags.json` | Tag cache, keyed by path, size and modified time |
+| `output-device` | Chosen audio output |
+| `stations.json` | Radio stations |
+| `logos/`, `covers/` | Station logos and album pictures |
+| `mpv/` | The player's own mpv configuration folder |
+
+## Build notes
+
+- `mpv` provides `libmpv.so` on Arch. It is needed to build and to run the package.
+- `curl` is a package dependency (radio directory and logos).
+- `ffprobe` and `ffmpeg` are used for tags and covers.
