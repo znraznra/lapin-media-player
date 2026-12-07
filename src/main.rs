@@ -856,6 +856,17 @@ impl App {
         self.preloaded = Some((next, item.target.clone()));
     }
 
+    /// What comes next may have changed (the queue, shuffle, repeat or the
+    /// gapless setting): the engine lets go of the song it was given ahead of
+    /// time, and keeps playing this one. A new one is chosen near the end again.
+    fn forget_preload(&mut self) {
+        if self.preloaded.take().is_some() {
+            if let Some(engine) = &self.engine {
+                engine.drop_preload();
+            }
+        }
+    }
+
     /// The engine went on to the song it was given ahead of time: follow it
     /// without loading anything. False when there is none, or the queue changed
     /// since, and the usual step is taken.
@@ -1084,6 +1095,7 @@ impl App {
             let p = Path::new(&target);
             let item = Item::new(p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(target.clone()), String::new(), target.clone(), library::kind_of(p).unwrap_or(Kind::Audio));
             self.queue.push(item);
+            self.forget_preload();
         }
         // something already on, even if it has left the queue, is not replaced
         if !self.queue.is_empty() && self.playing.is_none() {
@@ -1256,6 +1268,7 @@ impl App {
                 if self.waiting.is_some() {
                     self.finish_playback();
                 }
+                self.forget_preload();
                 self.queue.clear();
                 self.index = None;
             }
@@ -2333,8 +2346,12 @@ impl App {
             Message::PlayPause => return self.do_action(Action::PlayPause),
             Message::Next => return self.do_action(Action::Next),
             Message::Prev => return self.do_action(Action::Prev),
-            Message::Shuffle => self.shuffle = !self.shuffle,
+            Message::Shuffle => {
+                self.forget_preload();
+                self.shuffle = !self.shuffle;
+            }
             Message::Repeat => {
+                self.forget_preload();
                 self.repeat = match self.repeat {
                     Repeat::Off => Repeat::All,
                     Repeat::All => Repeat::One,

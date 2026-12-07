@@ -430,17 +430,23 @@ impl App {
                 self.prefs.capturing = None;
             }
             Msg::Cycle(which) => self.cycle(which),
-            Msg::Flip(flag) => self.change_settings(|s| {
-                let value = match flag {
-                    Flag::Resume => &mut s.resume,
-                    Flag::Normalise => &mut s.normalise,
-                    Flag::SystemFont => &mut s.sub_system_font,
-                    Flag::SubAutoload => &mut s.sub_autoload,
-                    Flag::Equaliser => &mut s.equaliser,
-                    Flag::Gapless => &mut s.gapless,
-                };
-                *value = !*value;
-            }),
+            Msg::Flip(flag) => {
+                if flag == Flag::Gapless {
+                    // a song handed over ahead of time would still follow without a gap
+                    self.forget_preload();
+                }
+                self.change_settings(|s| {
+                    let value = match flag {
+                        Flag::Resume => &mut s.resume,
+                        Flag::Normalise => &mut s.normalise,
+                        Flag::SystemFont => &mut s.sub_system_font,
+                        Flag::SubAutoload => &mut s.sub_autoload,
+                        Flag::Equaliser => &mut s.equaliser,
+                        Flag::Gapless => &mut s.gapless,
+                    };
+                    *value = !*value;
+                });
+            }
             Msg::BandTo(i, gain) => self.change_settings(|s| {
                 // the bands are dimmed while the equaliser is off, so their sliders do nothing then
                 if let (true, Some(band)) = (s.equaliser, s.eq_gains.get_mut(i)) {
