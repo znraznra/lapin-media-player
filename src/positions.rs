@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! Where long files were stopped, so they continue from there. Only files on this
 //! computer are remembered; addresses and stations never are.
 

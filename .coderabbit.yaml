@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit settings for Lapin Media Player. The rules it checks are the ones
+# in CLAUDE.md, so keep the two in step.
+
+language: en-US
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 0
+    drafts: false
+    base_branches:
+      - "^main$"
+
+  # CodeRabbit only reviews. Fixes are made by hand on the PR branch.
+  finishing_touches:
+    autofix:
+      enabled: false
+
+  path_filters:
+    - "!Cargo.lock"
+
+  path_instructions:
+    - path: "src/**/*.rs"
+      instructions: |
+        The player writes only its own folders: flag any write to a shared
+        COSMIC or GTK/dconf setting, `mimeapps.list` or `~/.config/mpv`. Flag
+        network access the user did not ask for. Icon-only buttons need
+        `.name(...)`, and a stateful widget must not go straight into
+        `tracker.container()` (use `track()`). Flag panics on file, D-Bus or
+        engine errors.
+
+    - path: "packaging/**"
+      instructions: |
+        `prepare()` must stay re-runnable. The library patches must come from the
+        Lapin UX commit pinned in `Cargo.toml`. Flag anything that could publish
+        an unsigned or locally built package, or expose a signing key.
+
+    - path: ".github/workflows/**"
+      instructions: |
+        Actions are pinned to a full commit. Permissions stay as small as the job
+        needs. Secrets must never reach a pull request run or be printed.
+
+    - path: "{README.md,docs/**/*.md}"
+      instructions: |
+        No "Windows 11", "Win11", "Windows-style", "like Windows" or "1:1"
+        outside third-party credits and the trademark notice. The key is called
+        Super.
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "CLAUDE.md"

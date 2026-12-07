@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! The Settings pages, and what changing a setting does to what is playing.
 
 use super::*;

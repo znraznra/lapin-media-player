@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! Extra engine options typed on the Advanced page, and the opt-in copy of the
 //! person's own mpv settings. That file is only ever read, never written.
 

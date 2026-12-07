@@ -1,0 +1,34 @@
+# Credits
+
+Lapin Media Player's own code is MIT-licensed. It builds on these open-source
+projects, each under its own licence. The built program includes the GPL-3.0-only
+Lapin UX crates listed below, so it is distributed under the GPL-3.0 terms.
+
+| Component | Use | Licence | How it gets here | Source |
+|---|---|---|---|---|
+| mpv and FFmpeg | Playback engine (the system `mpv` package: it runs as a separate program for music and radio, and the player links its `libmpv` library to show video; FFmpeg's tools read file details and write tagged copies) | GPL-2.0-or-later / LGPL-2.1-or-later (as built by your distribution) | installed as dependencies | [mpv-player/mpv](https://github.com/mpv-player/mpv), [ffmpeg.org](https://ffmpeg.org) |
+| libcosmic | Toolkit | MPL-2.0 | built into the program | [pop-os/libcosmic](https://github.com/pop-os/libcosmic) |
+| iced | User interface library inside libcosmic | MIT | built into the program, with Lapin UX's patches | [pop-os/iced](https://github.com/pop-os/iced) |
+| cryoglyph | Text renderer | MIT OR Apache-2.0 OR Zlib | built into the program, with Lapin UX's patch | [iced-rs/cryoglyph](https://github.com/iced-rs/cryoglyph) |
+| smithay-clipboard | Clipboard, drag and drop | MIT | built into the program, with Lapin UX's patch | [pop-os/smithay-clipboard](https://github.com/pop-os/smithay-clipboard) |
+| libmpv2-sys | Rust bindings to `libmpv` | LGPL-2.1 | built into the program | [crates.io](https://crates.io/crates/libmpv2-sys) |
+| COSMIC icons | Symbolic icons used by the toolkit's controls | CC-BY-SA-4.0 | installed as a dependency (`cosmic-icon-theme`) | [pop-os/cosmic-icons](https://github.com/pop-os/cosmic-icons) |
+| Open Sans | Font bundled with the toolkit | Apache-2.0 (as stated in the bundled font files) | built into the program | [pop-os/libcosmic](https://github.com/pop-os/libcosmic) |
+| Noto Sans Mono | Monospace font bundled with the toolkit | OFL-1.1 | built into the program | [pop-os/libcosmic](https://github.com/pop-os/libcosmic) |
+| Lapin UX shared crates | Widgets and the crash log (`lapin-ux-ui`, `lapin-ux-core`) | GPL-3.0-only | built into the program | [znraznra/lapin-ux](https://github.com/znraznra/lapin-ux) |
+
+The other Rust crates are listed, with exact versions, in `Cargo.lock`.
+
+**Radio station directory.** *Find stations* searches
+[Radio Browser](https://www.radio-browser.info/), a community directory of
+internet radio stations. Its homepage states that the data is public domain and
+the software GPL. No station list is shipped, and the directory is contacted only
+when you search or update. Station names, logos and streams belong to the
+stations.
+
+## Trademarks
+
+Microsoft, Windows, Fluent and Selawik are trademarks of Microsoft. COSMIC is a
+trademark of System76. Lapin Media Player is an independent open-source project
+and is not affiliated with, sponsored or endorsed by Microsoft, System76 or any
+other trademark owner. It ships no Microsoft logos, artwork or proprietary fonts.

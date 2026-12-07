@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! File dialogs through the desktop portal. In a Lapin session the portal is
 //! Lapin's own file explorer; in another desktop it is that desktop's dialog.
 

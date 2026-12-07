@@ -1,23 +1,33 @@
 [package]
 name = "lapin-ux-media-player"
 description = "Lapin Media Player: a music library and video player on the mpv engine"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.93"
+repository = "https://github.com/znraznra/lapin-media-player"
 
 [dependencies]
-libcosmic = { workspace = true, features = ["xdg-portal"] }
-lapin-ux-core.workspace = true
-lapin-ux-ui.workspace = true
-anyhow.workspace = true
-dirs.workspace = true
-futures.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-tracing-subscriber.workspace = true
-zbus.workspace = true
+# The same libcosmic commit as Lapin UX, so the shared crates below and the
+# player build against one toolkit. Bump it together with their revision.
+libcosmic = { git = "https://github.com/pop-os/libcosmic", rev = "430f3d48a97d8779f9c1985473912e594ccca1ae", default-features = false, features = [
+    # Screen readers (AT-SPI through accesskit), as in Lapin UX.
+    "a11y", "autosize", "dbus-config", "desktop", "desktop-systemd-scope", "multi-window",
+    "single-instance", "tokio", "wayland", "wgpu", "winit", "xdg-portal",
+] }
+# Lapin UX's own widgets and crash log. packaging/arch/PKGBUILD takes the
+# library patches from this same commit, so keep the two revisions identical.
+lapin-ux-core = { git = "https://github.com/znraznra/lapin-ux", rev = "3fa1836c1cbd5777f89a02c44f41e5ee7f521388" }
+lapin-ux-ui = { git = "https://github.com/znraznra/lapin-ux", rev = "3fa1836c1cbd5777f89a02c44f41e5ee7f521388" }
+anyhow = "1"
+dirs = "6"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "process", "signal", "net", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "tracing-log"] }
+zbus = { version = "5.13", default-features = false, features = ["tokio"] }
 libmpv2-sys = "4.0.1"
 # Checking station addresses from the radio directory
 url = "2.5.8"
@@ -26,3 +36,18 @@ url = "2.5.8"
 libloading = "0.8"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+# File and line numbers in crash reports (backtraces name the code).
+debug = "line-tables-only"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# A standalone repository: keep Cargo from looking for a parent workspace.
+[workspace]
