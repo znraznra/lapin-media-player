@@ -42,9 +42,9 @@ pub const EQ_LIMIT: i8 = 12;
 /// One press of a band's buttons, in decibels.
 pub const EQ_STEP: i8 = 2;
 
-/// A band's gain after a press: `dir` is -1, 1, or 0 for back to flat.
-pub fn eq_step(gain: i8, dir: i8) -> i8 {
-    if dir == 0 { 0 } else { gain.saturating_add(EQ_STEP * dir.signum()).clamp(-EQ_LIMIT, EQ_LIMIT) }
+/// A band's gain from where its slider was dropped, in whole decibels.
+pub fn eq_gain(value: f32) -> i8 {
+    (value.round() as i8).clamp(-EQ_LIMIT, EQ_LIMIT)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,11 +331,11 @@ mod tests {
     }
 
     #[test]
-    fn equaliser_steps_stay_in_range() {
-        assert_eq!(eq_step(0, 1), 2);
-        assert_eq!(eq_step(12, 1), 12);
-        assert_eq!(eq_step(-11, -1), -12);
-        assert_eq!(eq_step(8, 0), 0);
+    fn equaliser_gains_stay_in_range() {
+        assert_eq!(eq_gain(3.7), 4);
+        assert_eq!(eq_gain(12.0), 12);
+        assert_eq!(eq_gain(-20.0), -12);
+        assert_eq!(eq_gain(0.0), 0);
     }
 
     #[test]

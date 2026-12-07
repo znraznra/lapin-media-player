@@ -9,12 +9,14 @@ mod advanced;
 mod catalog;
 mod direct;
 mod engine;
+mod icons;
 mod info;
 mod keys;
 mod library;
 mod menus;
 mod mpris;
 mod pages;
+mod palette;
 mod pick;
 mod playlists;
 mod positions;
@@ -30,7 +32,7 @@ use std::path::{Path, PathBuf};
 use cosmic::app::{Settings, Task};
 use cosmic::iced::platform_specific::shell::subsurface_widget::Subsurface;
 use cosmic::iced::{Alignment, Length, Point, Size, Subscription};
-use cosmic::widget::{self, button, column, container, icon, row, scrollable, slider, text, text_input};
+use cosmic::widget::{self, button, column, container, row, scrollable, slider, text, text_input};
 use cosmic::{ApplicationExt, Core, Element, theme};
 use serde_json::json;
 
@@ -99,7 +101,23 @@ impl Section {
     }
 }
 
+/// One line of the Now Playing bar. It stays one line high; when the text is
+/// wider than the bar it scrolls sideways (see `MarqueeTick`).
+fn marquee<'a>(i: usize, line: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    let scroll = cosmic::iced::widget::scrollable(line)
+        .id(cosmic::widget::Id::new(["now-title", "now-sub"][i]))
+        .direction(cosmic::iced::widget::scrollable::Direction::Horizontal(cosmic::iced::widget::scrollable::Scrollbar::hidden()))
+        .width(Length::Shrink)
+        .on_scroll(move |view| Message::MarqueeScroll(i, view));
+    container(scroll).width(Length::Fill).align_x(Alignment::Start).into()
+}
+
 /// Right-aligns a panel above the video control bar.
+/// An icon button on the video bar; its label is what a screen reader hears.
+fn bar_icon<'a>(name: &'static str, label: impl Into<std::borrow::Cow<'a, str>>, msg: Message, selected: bool) -> Element<'a, Message> {
+    button::icon(crate::icons::get(name)).name(label).on_press(msg).class(palette::bar_button(selected)).into()
+}
+
 fn float_right(panel: Element<'_, Message>) -> widget::Container<'_, Message, cosmic::Theme> {
     container(panel).width(Length::Fill).align_x(Alignment::End).padding([0, 8])
 }
@@ -309,6 +327,11 @@ enum Message {
     Activity,
     ToggleFullscreen,
     LeaveFullscreen,
+    /// Title bar: drag the window, minimise, maximise or close it.
+    WindowDrag,
+    WindowMinimise,
+    WindowMaximise,
+    WindowClose,
     /// Opens or closes one of the menus above the control bar.
     Bar(BarMenu),
     Tune(video::Tune, i8),
@@ -329,6 +352,10 @@ enum Message {
     FrameStep(bool),
     /// Redraws the picture page so the control bar can hide by itself.
     Tick,
+    /// Moves the Now Playing lines that are wider than the bar, one step.
+    MarqueeTick,
+    /// Reports how far Now Playing line `usize` is wider than the bar.
+    MarqueeScroll(usize, cosmic::iced::widget::scrollable::Viewport),
     Mpris(mpris::Cmd),
     SetDevice(String),
     Menu(MenuId),
@@ -380,7 +407,6 @@ enum Message {
     /// Star or unstar a song, by file path.
     ToggleFavourite(String),
     Radio(radio_page::Msg),
-    Shutdown,
     /// The size of the picture area.
     AreaSize(Size),
     /// The window was resized. Narrow windows fold the volume slider away.
@@ -523,6 +549,10 @@ struct App {
     video_failed: bool,
     /// The item being played is shown by the video engine, not the music one.
     video_on: bool,
+    /// Scroll position, overflow and end pause of the two Now Playing lines (title, artist line).
+    marquee_x: [f32; 2],
+    marquee_overflow: [f32; 2],
+    marquee_wait: [u16; 2],
     /// The queue from the command line starts once both engines have answered.
     begun: bool,
     /// Newest picture from the video engine.
@@ -1131,8 +1161,6 @@ impl App {
         }
         self.fullscreen = on;
         self.full_flag.store(on, std::sync::atomic::Ordering::Relaxed);
-        // the title bar has no place over a full-screen picture
-        self.core.window.show_headerbar = !on;
         self.last_activity = std::time::Instant::now();
         match self.core.main_window_id() {
             Some(id) => cosmic::iced::window::set_mode(id, if on { cosmic::iced::window::Mode::Fullscreen } else { cosmic::iced::window::Mode::Windowed }),
@@ -1619,34 +1647,48 @@ impl App {
     // ---- views ----
 
     fn transport(&self) -> Element<'_, Message> {
-        let icon_btn = |name: &'static str, label: &'static str, msg: Message| button::icon(icon::from_name(name)).name(label).on_press(msg);
+        // the prototype's `.ctl`: a 30 px disc with a 14 px glyph; play is 38 px
+        let ctl = |name: &'static str, label: &'static str, msg: Message, side: f32, glyph: u16, class: theme::Button| {
+            button::custom(container(crate::icons::icon(name, glyph)).width(Length::Fill).height(Length::Fill).align_x(Alignment::Center).align_y(Alignment::Center))
+                .width(Length::Fixed(side))
+                .height(Length::Fixed(side))
+                .padding(0)
+                .name(label)
+                .on_press(msg)
+                .class(class)
+        };
+        let icon_btn = |name: &'static str, label: &'static str, msg: Message| ctl(name, label, msg, 30.0, 14, palette::disc(false));
         let play_icon = if self.now.paused || self.playing.is_none() { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" };
         let left = row::with_capacity(5)
-            .spacing(4)
+            .spacing(6)
             .align_y(Alignment::Center)
-            .push(icon_btn("media-playlist-shuffle-symbolic", if self.shuffle { "Shuffle, on" } else { "Shuffle, off" }, Message::Shuffle).selected(self.shuffle))
+            .push(icon_btn("media-playlist-shuffle-symbolic", if self.shuffle { "Shuffle, on" } else { "Shuffle, off" }, Message::Shuffle).class(palette::disc(self.shuffle)))
             .push(icon_btn("media-skip-backward-symbolic", "Previous", Message::Prev))
-            .push(icon_btn(play_icon, if self.now.paused { "Play" } else { "Pause" }, Message::PlayPause))
+            .push(ctl(play_icon, if self.now.paused { "Play" } else { "Pause" }, Message::PlayPause, 38.0, 16, palette::play_disc()))
             .push(icon_btn("media-skip-forward-symbolic", "Next", Message::Next))
             .push(icon_btn(
                 if self.repeat == Repeat::One { "media-playlist-repeat-song-symbolic" } else { "media-playlist-repeat-symbolic" },
                 match self.repeat {
                     Repeat::Off => "Repeat, off",
-                    Repeat::All => "Repeat all",
-                    Repeat::One => "Repeat one",
+                    Repeat::All => "Repeat, all",
+                    Repeat::One => "Repeat, one",
                 },
                 Message::Repeat,
-            ).selected(self.repeat != Repeat::Off));
+            ).class(palette::disc(self.repeat != Repeat::Off)));
 
         let title = if self.playing.is_some() || self.station.is_some() { self.now.title.as_str() } else { "Nothing playing" };
         let sub = if !self.now.stream_title.is_empty() {
             self.now.stream_title.clone()
         } else {
-            [self.now.artist.as_str(), self.now.album.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" - ")
+            [self.now.artist.as_str(), self.now.album.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ")
         };
         let shown = self.drag.map(f64::from).unwrap_or(if self.now.dur > 0.0 { self.now.pos / self.now.dur } else { 0.0 });
         let live = self.on_radio() && self.now.dur <= 0.0;
-        let mut centre = column::with_capacity(3).spacing(2).align_x(Alignment::Center).push(text::heading(title)).push(text::caption(sub));
+        use cosmic::iced::widget::text::Wrapping;
+        let mut centre = column::with_capacity(3)
+            .spacing(2)
+            .push(marquee(0, palette::strong(title).wrapping(Wrapping::None)))
+            .push(marquee(1, palette::caption(sub).wrapping(Wrapping::None)));
         if !live {
             let seek = slider(0.0..=1.0f32, shown as f32, Message::SeekDrag)
                 .name("Seek")
@@ -1654,23 +1696,31 @@ impl App {
                 .step(0.001f32)
                 .on_release(Message::SeekRelease)
                 .width(Length::Fill);
+            let time = |s: String, align: Alignment| container(palette::caption(s)).width(Length::Fixed(38.0)).align_x(align);
             centre = centre.push(
                 row::with_capacity(3)
                     .spacing(8)
+                    .padding([4, 0, 0, 0])
                     .align_y(Alignment::Center)
-                    .push(text::caption(fmt_time(shown * self.now.dur)))
+                    .push(time(fmt_time(shown * self.now.dur), Alignment::Start))
                     .push(seek)
-                    .push(text::caption(format!("-{}", fmt_time(self.now.dur - shown * self.now.dur)))),
+                    .push(time(format!("-{}", fmt_time(self.now.dur - shown * self.now.dur)), Alignment::End)),
             );
         } else {
-            centre = centre.push(text::caption("Live"));
+            centre = centre.push(container(palette::caption("Live")).padding([4, 0, 0, 0]));
         }
         let mut card = row::with_capacity(3).spacing(12).align_y(Alignment::Center);
         let art: Element<'_, Message> = match self.station_logo() {
             Some(logo) => lapin_ux_ui::a11y::hidden(cosmic::widget::image(logo).width(40).height(40)),
-            None => icon::from_name("audio-x-generic-symbolic").size(40).into(),
+            None => container(crate::icons::cover("audio-x-generic-symbolic", 20))
+                .width(Length::Fixed(40.0))
+                .height(Length::Fixed(40.0))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+                .class(palette::cover(title, 6.0))
+                .into(),
         };
-        card = card.push(container(art).padding(8).class(theme::Container::Card));
+        card = card.push(art);
         card = card.push(centre.width(Length::Fill));
         if let Some(i) = self.station {
             let fav = self.stations.get(i).is_some_and(|s| s.favourite);
@@ -1688,17 +1738,17 @@ impl App {
         let narrow = self.window_width < NARROW_WIDTH;
         let mut right = row::with_capacity(5).spacing(4).align_y(Alignment::Center);
         if narrow {
-            right = right.push(icon_btn("audio-volume-high-symbolic", "Volume", Message::ToggleVolumePop).selected(self.vol_open));
+            right = right.push(icon_btn("audio-volume-high-symbolic", "Volume", Message::ToggleVolumePop).class(palette::disc(self.vol_open)));
         } else {
             right = right.push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute))).push(volume());
         }
         // full screen shows only the picture and these controls, so there is no panel to open
         if !self.fullscreen {
             right = right
-                .push(icon_btn("audio-speakers-symbolic", "Output device", Message::Do(Action::ToggleDevices)).selected(self.show_devices))
-                .push(icon_btn("view-list-symbolic", "Queue", Message::Do(Action::ToggleQueue)).selected(self.show_queue || self.inline_queue()));
+                .push(icon_btn("audio-headphones-symbolic", "Output device", Message::Do(Action::ToggleDevices)).class(palette::disc(self.show_devices)))
+                .push(icon_btn("view-list-symbolic", "Queue", Message::Do(Action::ToggleQueue)).class(palette::disc(self.show_queue || self.inline_queue())));
         }
-        let bar = row::with_capacity(3).spacing(20).align_y(Alignment::Center).push(left).push(container(card).width(Length::FillPortion(3)).padding([6, 12]).class(theme::Container::Card)).push(right);
+        let bar = row::with_capacity(3).spacing(12).align_y(Alignment::Center).push(left).push(container(card).width(Length::Fill).padding([8, 12]).class(palette::now_card())).push(right);
         let mut controls = column::with_capacity(2).push(bar);
         if narrow && self.vol_open {
             let pop = row::with_capacity(3)
@@ -1709,7 +1759,8 @@ impl App {
                 .push(volume());
             controls = controls.push(pop);
         }
-        container(lapin_ux_ui::a11y::group("Playback controls", controls)).padding([6, 12]).width(Length::Fill).into()
+        let bar = container(controls).padding([8, 12]).width(Length::Fill).class(palette::panel());
+        lapin_ux_ui::a11y::group("Playback controls", column::with_capacity(2).push(bar).push(palette::line()))
     }
 
     /// The section picked in the sidebar, when no page is open over it.
@@ -1750,12 +1801,12 @@ impl App {
         played.sort_by_key(|t| std::cmp::Reverse(count(t)));
         let mut col = column::with_capacity(4).spacing(12).padding(16);
         let most: Vec<Item> = played.iter().take(25).map(|t| Item::from(*t)).collect();
-        col = col.push(text::title3("Most played"));
-        col = col.push(button::suggested("Play the most played").on_press(Message::PlayList(std::sync::Arc::new(most), 0)));
+        col = col.push(palette::h2("Most played"));
+        col = col.push(crate::palette::primary("Play the most played").on_press(Message::PlayList(std::sync::Arc::new(most), 0)));
         if let Some(top) = played.first().map(|t| t.artist.clone()).filter(|a| !a.is_empty()) {
             let mix: Vec<Item> = self.tracks.iter().filter(|t| t.kind == Kind::Audio && t.artist == top).map(Item::from).collect();
-            col = col.push(text::title3(format!("More from {top}")));
-            col = col.push(button::standard("Play this mix").on_press(Message::PlayList(std::sync::Arc::new(mix), 0)));
+            col = col.push(palette::h2(format!("More from {top}")));
+            col = col.push(crate::palette::plain("Play this mix").on_press(Message::PlayList(std::sync::Arc::new(mix), 0)));
         }
         scrollable(col).height(Length::Fill).into()
     }
@@ -1767,7 +1818,7 @@ impl App {
         }
         for (name, desc) in &self.devices {
             let current = *name == self.device;
-            col = col.push(button::custom(text::body(desc.clone())).width(Length::Fill).padding([6, 12]).class(lapin_ux_ui::nav_item(current)).on_press(Message::SetDevice(name.clone())));
+            col = col.push(button::custom(text::body(desc.clone())).width(Length::Fill).padding([6, 12]).class(palette::nav(current)).on_press(Message::SetDevice(name.clone())));
         }
         container(lapin_ux_ui::a11y::group("Output device", scrollable(col))).width(Length::Fixed(260.0)).height(Length::Fill).padding(8).into()
     }
@@ -1779,7 +1830,9 @@ impl App {
         let frame = self.frame.clone();
         let show_bar = video::bar_visible(self.now.paused, self.last_activity.elapsed());
         let paused = self.now.paused;
-        let bar = self.transport();
+        let title = if self.playing.is_some() || self.station.is_some() { self.now.title.clone() } else { "Nothing playing".to_string() };
+        let shown = self.drag.map(f64::from).unwrap_or(if self.now.dur > 0.0 { self.now.pos / self.now.dur } else { 0.0 });
+        let live = self.on_radio() && self.now.dur <= 0.0;
         let fullscreen = self.fullscreen;
         let of_kind = |k: engine::TrackKind| self.media_tracks.iter().filter(move |t| t.kind == k).collect::<Vec<_>>();
         let audio = of_kind(engine::TrackKind::Audio);
@@ -1814,32 +1867,65 @@ impl App {
         let mut layers = cosmic::iced::widget::stack![area, stats];
         // the bar stays while one of its menus, or the right-click menu, is open
         if show_bar || paused || self.bar_menu.is_some() || self.menu.is_some() {
-            let exit = button::icon(icon::from_name(if fullscreen { "view-restore-symbolic" } else { "view-fullscreen-symbolic" })).name(if fullscreen { "Leave full screen" } else { "Full screen" }).on_press(Message::ToggleFullscreen);
-            let mut buttons = row::with_capacity(9).align_y(Alignment::Center);
+            let (exit_icon, exit_label) = if fullscreen { ("view-restore-symbolic", "Leave full screen") } else { ("view-fullscreen-symbolic", "Full screen") };
+            let mut bar_col = column::with_capacity(2).spacing(6).push(text::heading(title));
+            if live {
+                bar_col = bar_col.push(text::caption("Live"));
+            } else {
+                bar_col = bar_col.push(
+                    row::with_capacity(3)
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .push(text::caption(fmt_time(shown * self.now.dur)))
+                        .push(slider(0.0..=1.0f32, shown as f32, Message::SeekDrag).name("Seek").class(lapin_ux_ui::slider()).step(0.001f32).on_release(Message::SeekRelease).width(Length::Fill))
+                        .push(text::caption(format!("-{}", fmt_time(self.now.dur - shown * self.now.dur)))),
+                );
+            }
+            let play_icon = if paused || self.playing.is_none() { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" };
+            let repeat_label = match self.repeat {
+                Repeat::Off => "Repeat, off",
+                Repeat::All => "Repeat, all",
+                Repeat::One => "Repeat, one",
+            };
             let loop_icon = if self.loop_a || self.loop_b { "media-playlist-repeat-symbolic" } else { "media-playlist-repeat-song-symbolic" };
+            let volume_icon = if self.muted || self.volume <= 0.0 { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" };
+            let volume = slider(0.0..=100.0f32, self.volume.min(100.0) as f32, Message::Volume).name("Volume").class(lapin_ux_ui::slider()).width(Length::Fixed(90.0));
+            let mut buttons = row::with_capacity(16)
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(bar_icon("media-playlist-shuffle-symbolic", if self.shuffle { "Shuffle, on" } else { "Shuffle, off" }, Message::Shuffle, self.shuffle))
+                .push(bar_icon("media-skip-backward-symbolic", "Previous", Message::Prev, false))
+                .push(bar_icon(play_icon, if paused { "Play" } else { "Pause" }, Message::PlayPause, false))
+                .push(bar_icon("media-skip-forward-symbolic", "Next", Message::Next, false))
+                .push(bar_icon(if self.repeat == Repeat::One { "media-playlist-repeat-song-symbolic" } else { "media-playlist-repeat-symbolic" }, repeat_label, Message::Repeat, self.repeat != Repeat::Off))
+                .push(bar_icon(loop_icon, video::loop_label(self.loop_a, self.loop_b), Message::AbLoop, self.loop_a || self.loop_b))
+                .push(button::text(video::speed_label(self.speed)).class(palette::bar_button(false)).on_press(Message::Bar(BarMenu::Speed)));
             if self.chapters.len() > 1 {
-                buttons = buttons.push(button::icon(icon::from_name("view-list-symbolic")).name("Chapters").on_press(Message::Bar(BarMenu::Chapters)));
+                buttons = buttons.push(bar_icon("view-list-symbolic", "Chapters", Message::Bar(BarMenu::Chapters), false));
             }
             if videos.len() > 1 {
-                buttons = buttons.push(button::icon(icon::from_name("video-x-generic-symbolic")).name("Video tracks").on_press(Message::Bar(BarMenu::Video)));
+                buttons = buttons.push(bar_icon("video-x-generic-symbolic", "Video tracks", Message::Bar(BarMenu::Video), false));
             }
             if audio.len() > 1 {
-                buttons = buttons.push(button::icon(icon::from_name("audio-x-generic-symbolic")).name("Audio tracks").on_press(Message::Bar(BarMenu::Audio)));
+                buttons = buttons.push(bar_icon("audio-x-generic-symbolic", "Audio tracks", Message::Bar(BarMenu::Audio), false));
             }
             if !subs.is_empty() {
-                buttons = buttons.push(button::icon(icon::from_name("media-view-subtitles-symbolic")).name("Subtitles").on_press(Message::Bar(BarMenu::Subtitles)));
+                buttons = buttons.push(bar_icon("media-view-subtitles-symbolic", "Subtitles", Message::Bar(BarMenu::Subtitles), false));
             }
             buttons = buttons
-                .push(button::icon(icon::from_name(loop_icon)).name(video::loop_label(self.loop_a, self.loop_b)).on_press(Message::AbLoop))
-                .push(button::text(video::speed_label(self.speed)).on_press(Message::Bar(BarMenu::Speed)))
-                .push(button::icon(icon::from_name("image-x-generic-symbolic")).name("Picture").on_press(Message::Bar(BarMenu::Picture)))
-                .push(button::icon(icon::from_name("preferences-system-symbolic")).name("Adjust subtitles and sound delay").on_press(Message::Bar(BarMenu::Adjust)));
+                .push(bar_icon("image-x-generic-symbolic", "Picture", Message::Bar(BarMenu::Picture), false))
+                .push(bar_icon("preferences-system-symbolic", "Adjust subtitles and sound delay", Message::Bar(BarMenu::Adjust), false))
+                .push(widget::Space::new().width(Length::Fill))
+                .push(bar_icon(volume_icon, "Mute", Message::Do(Action::Mute), false))
+                .push(volume)
+                .push(bar_icon(exit_icon, exit_label, Message::ToggleFullscreen, false));
+            let bar_box = container(column::with_capacity(2).spacing(8).push(bar_col).push(buttons)).padding([8, 12]).width(Length::Fill).class(palette::video_bar());
             let mut overlay = column::with_capacity(3).push(widget::space::vertical());
-            let item = |label: String, selected: bool, msg: Message| button::custom(text::body(label)).width(Length::Fill).padding([6, 12]).class(lapin_ux_ui::nav_item(selected)).on_press(msg);
+            let item = |label: String, selected: bool, msg: Message| button::custom(text::body(label)).width(Length::Fill).padding([6, 12]).class(palette::bar_button(selected)).on_press(msg);
             match self.bar_menu {
                 Some(BarMenu::Adjust) => {
                     let mut menu = column::with_capacity(12).spacing(4).push(text::heading("Adjust"));
-                    menu = menu.push(button::standard("Add subtitle file...").width(Length::Fill).on_press(Message::Do(Action::Pick(pick::Job::Subtitles))));
+                    menu = menu.push(crate::palette::plain("Add subtitle file...").width(Length::Fill).on_press(Message::Do(Action::Pick(pick::Job::Subtitles))));
                     for (i, t) in TUNES.iter().enumerate() {
                         let (name, minus, plus) = match t {
                             video::Tune::SubDelay => ("Subtitle delay", "earlier", "later"),
@@ -1854,14 +1940,14 @@ impl App {
                                 .spacing(4)
                                 .align_y(Alignment::Center)
                                 .push(text::body(name).width(Length::Fill))
-                                .push(button::icon(icon::from_name("list-remove-symbolic")).name(format!("{name} {minus}")).on_press(Message::Tune(*t, minus_dir)))
+                                .push(button::icon(crate::icons::get("list-remove-symbolic")).name(format!("{name} {minus}")).on_press(Message::Tune(*t, minus_dir)))
                                 .push(button::text(t.label(self.tune[i])).on_press(Message::Tune(*t, 0)))
-                                .push(button::icon(icon::from_name("list-add-symbolic")).name(format!("{name} {plus}")).on_press(Message::Tune(*t, plus_dir))),
+                                .push(button::icon(crate::icons::get("list-add-symbolic")).name(format!("{name} {plus}")).on_press(Message::Tune(*t, plus_dir))),
                         );
                     }
                     let mut colors = row::with_capacity(5).spacing(4).align_y(Alignment::Center).push(text::body("Subtitle colour").width(Length::Fill));
                     for (n, (name, _)) in video::SUB_COLORS.iter().enumerate() {
-                        colors = colors.push(button::custom(text::body(*name)).padding([4, 8]).class(lapin_ux_ui::nav_item(self.sub_color == n)).on_press(Message::SubColor(n)));
+                        colors = colors.push(button::custom(text::body(*name)).padding([4, 8]).class(palette::bar_button(self.sub_color == n)).on_press(Message::SubColor(n)));
                     }
                     menu = menu.push(colors);
                     menu = menu
@@ -1871,11 +1957,11 @@ impl App {
                                 .spacing(4)
                                 .align_y(Alignment::Center)
                                 .push(text::body("Frame by frame").width(Length::Fill))
-                                .push(button::icon(icon::from_name("go-previous-symbolic")).name("Back one frame").on_press(Message::FrameStep(false)))
-                                .push(button::icon(icon::from_name("go-next-symbolic")).name("Forward one frame").on_press(Message::FrameStep(true))),
+                                .push(button::icon(crate::icons::get("go-previous-symbolic")).name("Back one frame").on_press(Message::FrameStep(false)))
+                                .push(button::icon(crate::icons::get("go-next-symbolic")).name("Forward one frame").on_press(Message::FrameStep(true))),
                         );
                     menu = menu.push(text::caption("Press a delay, size or position value to reset it."));
-                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(460.0)).class(theme::Container::Background).into()));
+                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(460.0)).class(palette::popover()).into()));
                 }
                 Some(BarMenu::Picture) => {
                     let mut menu = column::with_capacity(11)
@@ -1890,23 +1976,23 @@ impl App {
                                 .spacing(4)
                                 .align_y(Alignment::Center)
                                 .push(text::body(name).width(Length::Fill))
-                                .push(button::icon(icon::from_name("list-remove-symbolic")).name(format!("{name} lower")).on_press(Message::Colour(i, -1)))
+                                .push(button::icon(crate::icons::get("list-remove-symbolic")).name(format!("{name} lower")).on_press(Message::Colour(i, -1)))
                                 .push(button::text(video::colour_label(self.colours[i])).on_press(Message::Colour(i, 0)))
-                                .push(button::icon(icon::from_name("list-add-symbolic")).name(format!("{name} higher")).on_press(Message::Colour(i, 1))),
+                                .push(button::icon(crate::icons::get("list-add-symbolic")).name(format!("{name} higher")).on_press(Message::Colour(i, 1))),
                         );
                     }
                     menu = menu
                         .push(widget::toggler(self.settings.deinterlace).label("Smooth interlaced video".to_string()).on_toggle(|_| Message::Toggle(Switch::Deinterlace)))
                         .push(cycle_row("Scaling", video::SCALINGS[video::scaling_index(&self.settings.scaling)].0.to_string(), Message::CycleScaling))
                         .push(text::caption("Press a colour value to reset it."));
-                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(460.0)).class(theme::Container::Background).into()));
+                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(460.0)).class(palette::popover()).into()));
                 }
                 Some(BarMenu::Speed) => {
                     let mut menu = column::with_capacity(video::SPEEDS.len() + 1).spacing(2).push(text::heading("Speed"));
                     for s in video::SPEEDS {
                         menu = menu.push(item(video::speed_label(s), (self.speed - s).abs() < 0.001, Message::SetSpeed(s)));
                     }
-                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(200.0)).class(theme::Container::Background).into()));
+                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(200.0)).class(palette::popover()).into()));
                 }
                 Some(BarMenu::Chapters) => {
                     let mut menu = column::with_capacity(self.chapters.len() + 1).spacing(2).push(text::heading("Chapters"));
@@ -1915,7 +2001,7 @@ impl App {
                         list = list.push(item(video::chapter_label(title, *at, n + 1), self.chapter == n as i64, Message::PickChapter(n as i64)));
                     }
                     menu = menu.push(scrollable(list).height(Length::Fixed(240.0)));
-                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(320.0)).class(theme::Container::Background).into()));
+                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(320.0)).class(palette::popover()).into()));
                 }
                 Some(kind @ (BarMenu::Audio | BarMenu::Subtitles | BarMenu::Video)) => {
                     let (tk, title, list) = match kind {
@@ -1930,11 +2016,11 @@ impl App {
                     for (n, t) in list.iter().enumerate() {
                         menu = menu.push(item(video::track_label(t, n + 1), t.selected, Message::PickTrack(tk, Some(t.id))));
                     }
-                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(280.0)).class(theme::Container::Background).into()));
+                    overlay = overlay.push(float_right(container(menu).padding(8).width(Length::Fixed(280.0)).class(palette::popover()).into()));
                 }
                 None => {}
             }
-            overlay = overlay.push(container(row::with_capacity(3).push(container(bar).width(Length::Fill)).push(buttons).push(exit).align_y(Alignment::Center)).class(theme::Container::Background));
+            overlay = overlay.push(bar_box);
             layers = layers.push(lapin_ux_ui::a11y::group("Video controls", overlay));
         }
         self.with_video_menu(layers).width(Length::Fill).height(Length::Fill).into()
@@ -1947,7 +2033,7 @@ impl App {
         }
         let queue = std::sync::Arc::new(self.queue.clone());
         for (i, it) in self.queue.iter().enumerate() {
-            col = col.push(button::custom(text::body(it.title.clone())).width(Length::Fill).padding([6, 12]).class(lapin_ux_ui::nav_item(self.index == Some(i))).on_press(Message::PlayList(queue.clone(), i)));
+            col = col.push(button::custom(text::body(it.title.clone())).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), false)).on_press(Message::PlayList(queue.clone(), i)));
         }
         container(scrollable(col)).width(Length::Fixed(260.0)).height(Length::Fill).padding(8).into()
     }
@@ -2025,6 +2111,39 @@ impl App {
             Message::Activity => self.last_activity = std::time::Instant::now(),
             Message::Pref(msg) => return self.pref(msg),
             Message::Tick => {}
+            Message::MarqueeScroll(i, view) => {
+                let over = (view.content_bounds().width - view.bounds().width).max(0.0);
+                if (over - self.marquee_overflow[i]).abs() > 0.5 {
+                    self.marquee_overflow[i] = over;
+                    self.marquee_x[i] = 0.0;
+                    self.marquee_wait[i] = 0;
+                }
+            }
+            Message::MarqueeTick => {
+                const PAUSE: u16 = 30; // 1.5 s at the end of each run
+                let mut tasks = Vec::new();
+                for i in 0..2 {
+                    let end = self.marquee_overflow[i];
+                    if end <= 0.0 {
+                        continue;
+                    }
+                    if self.marquee_x[i] >= end {
+                        if self.marquee_wait[i] == 0 {
+                            self.marquee_wait[i] = PAUSE;
+                        } else {
+                            self.marquee_wait[i] -= 1;
+                            if self.marquee_wait[i] == 0 {
+                                self.marquee_x[i] = 0.0;
+                            }
+                        }
+                    } else {
+                        self.marquee_x[i] = (self.marquee_x[i] + 1.0).min(end);
+                    }
+                    let offset = cosmic::iced::widget::scrollable::AbsoluteOffset { x: Some(self.marquee_x[i]), y: Some(0.0) };
+                    tasks.push(cosmic::iced::widget::scrollable::scroll_to(cosmic::widget::Id::new(["now-title", "now-sub"][i]), offset));
+                }
+                return Task::batch(tasks);
+            }
             Message::ToggleFullscreen => return self.set_fullscreen(!self.fullscreen),
             Message::LeaveFullscreen => {
                 // Escape closes an open menu before it leaves full screen
@@ -2043,6 +2162,17 @@ impl App {
                 }
             }
             Message::CloseMenu => self.menu = None,
+            Message::WindowDrag => return self.core.drag(None),
+            Message::WindowMinimise => return self.core.minimize(None),
+            Message::WindowMaximise => return self.core.toggle_maximize(None),
+            Message::WindowClose => {
+                // the same shutdown as the window's close request, so the engines stop first
+                self.shutdown();
+                return match self.core.main_window_id() {
+                    Some(id) => cosmic::iced::window::close(id),
+                    None => Task::none(),
+                };
+            }
             Message::Choose(chosen) => {
                 self.menu = None;
                 return self.handle(*chosen);
@@ -2333,19 +2463,22 @@ impl App {
                 self.device = name;
             }
             Message::ToggleFavourite(path) => self.toggle_favourite(path),
-            Message::Shutdown => {
-                self.note_position();
-                let mut any = false;
-                for e in [&self.engine, &self.video].into_iter().flatten() {
-                    e.command(vec![json!("quit")]);
-                    any = true;
-                }
-                if any {
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                }
-            }
         }
         Task::none()
+    }
+
+    /// Stops mpv before the window goes. Returning a message from `on_app_exit`
+    /// would cancel the close, so this runs here and the window closes normally.
+    fn shutdown(&mut self) {
+        self.note_position();
+        let mut any = false;
+        for e in [&self.engine, &self.video].into_iter().flatten() {
+            e.command(vec![json!("quit")]);
+            any = true;
+        }
+        if any {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
     }
 }
 
@@ -2429,6 +2562,9 @@ impl cosmic::Application for App {
             video: None,
             video_failed: false,
             video_on: false,
+            marquee_x: [0.0; 2],
+            marquee_overflow: [0.0; 2],
+            marquee_wait: [0; 2],
             begun: false,
             frame: None,
             direct: false,
@@ -2496,13 +2632,15 @@ impl cosmic::Application for App {
             Some(id) => app.set_window_title("Media Player".into(), id),
             None => Task::none(),
         };
+        // the app draws its own title bar (see titlebar), so the desktop header is left off
+        app.core.window.show_headerbar = false;
+        // and it fills the window edge to edge: the desktop's padding around the
+        // content was only on the right, which left a strip there
+        app.core.window.border_padding = Some(0);
         let scan = app.start_scan();
         (app, Task::batch([title, scan]))
     }
 
-    fn header_start(&self) -> Vec<Element<'_, Message>> {
-        vec![lapin_ux_ui::title_bar("applications-multimedia", "Media Player")]
-    }
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
@@ -2519,11 +2657,16 @@ impl cosmic::Application for App {
             subs.push(cosmic::iced::event::listen_with(key_message));
             subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(500)).map(|_| Message::Tick));
         }
+        // the Now Playing lines only tick while one of them is wider than the bar
+        if !self.video_on && (self.playing.is_some() || self.station.is_some()) && self.marquee_overflow.iter().any(|o| *o > 0.0) {
+            subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(50)).map(|_| Message::MarqueeTick));
+        }
         Subscription::batch(subs)
     }
 
     fn on_app_exit(&mut self) -> Option<Message> {
-        Some(Message::Shutdown)
+        self.shutdown();
+        None
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -2565,18 +2708,19 @@ impl cosmic::Application for App {
             if let Some(msg) = &self.notice {
                 let notice = container(text::body(msg.clone())).padding([4, 16]);
                 // the window lets the picture through, so the text needs a background of its own
-                page = page.push(if self.surface_shown() { notice.width(Length::Fill).class(theme::Container::Background) } else { notice });
+                page = page.push(if self.surface_shown() { notice.width(Length::Fill).class(palette::background()) } else { notice });
             }
             page = page.push(self.video_page());
             return container(lapin_ux_ui::a11y::group("Video", page)).width(Length::Fill).height(Length::Fill).into();
         }
         if self.mini {
-            let back = button::standard("Full player").on_press(Message::Do(Action::ToggleMini));
+            let back = button::text("Full player").class(palette::btn(false)).padding([6, 12]).on_press(Message::Do(Action::ToggleMini));
             let mut page = column::with_capacity(4).push(self.transport());
             for msg in self.messages() {
                 page = page.push(container(text::body(msg.clone())).padding([4, 16]));
             }
-            return container(lapin_ux_ui::a11y::group("Mini player", page.push(container(back).padding([0, 16, 6, 16])))).width(Length::Fill).height(Length::Fill).into();
+            let page = page.push(container(back).padding([8, 12]));
+            return container(lapin_ux_ui::a11y::group("Mini player", column::with_capacity(2).push(titlebar()).push(page))).class(palette::background()).width(Length::Fill).height(Length::Fill).into();
         }
         let body = match self.pages.last() {
             Some(page) => self.page_view(page),
@@ -2584,14 +2728,14 @@ impl cosmic::Application for App {
         };
         let mut main = row::with_capacity(4);
         if !self.hide_sidebar {
-            main = main.push(self.sidebar());
+            main = main.push(container(self.sidebar()).height(Length::Fill).class(palette::panel())).push(palette::vline());
         }
         main = main.push(container(body).width(Length::Fill).height(Length::Fill));
         if self.show_queue {
-            main = main.push(self.queue_panel());
+            main = main.push(palette::vline()).push(container(self.queue_panel()).height(Length::Fill).class(palette::panel()));
         }
         if self.show_devices {
-            main = main.push(self.device_panel());
+            main = main.push(palette::vline()).push(container(self.device_panel()).height(Length::Fill).class(palette::panel()));
         }
         let mut page = column::with_capacity(9).push(self.transport());
         for msg in self.messages() {
@@ -2602,8 +2746,8 @@ impl cosmic::Application for App {
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .push(text_input::text_input(kind.label(), value).on_input(Message::AskInput).on_submit(|_| Message::AskSubmit).width(Length::Fill))
-                .push(button::suggested("OK").on_press(Message::AskSubmit))
-                .push(button::standard("Cancel").on_press(Message::AskCancel));
+                .push(crate::palette::primary("OK").on_press(Message::AskSubmit))
+                .push(crate::palette::plain("Cancel").on_press(Message::AskCancel));
             page = page.push(container(ask).padding([4, 16]));
         }
         if self.ask.is_none() {
@@ -2625,12 +2769,61 @@ impl cosmic::Application for App {
         if self.show_stats && !picture {
             page = page.push(container(self.stats_card()).padding([4, 16]));
         }
-        page = page.push(widget::divider::horizontal::default()).push(main);
+        page = page.push(container(main).height(Length::Fill));
+        page = page.push(palette::line()).push(status_bar(self));
         // an open menu is drawn over everything under the bar
         let below = self.with_bar_menu(page.into());
-        let page = column::with_capacity(2).push(self.menu_bar()).push(below);
-        container(lapin_ux_ui::a11y::group("Media Player", page)).class(theme::Container::Background).width(Length::Fill).height(Length::Fill).into()
+        let page = column::with_capacity(3).push(titlebar()).push(self.menu_bar()).push(below);
+        container(lapin_ux_ui::a11y::group("Media Player", page)).class(palette::background()).width(Length::Fill).height(Length::Fill).into()
     }
+}
+
+/// The line along the bottom: what is playing, or that the player is ready.
+fn status_bar(app: &App) -> Element<'_, Message> {
+    let what = if app.playing.is_some() || app.station.is_some() {
+        format!("{}: {}", if app.now.paused { "Paused" } else { "Playing" }, app.now.title)
+    } else {
+        "Ready".to_owned()
+    };
+    container(palette::caption(what).wrapping(cosmic::iced::widget::text::Wrapping::None)).padding([4, 12]).width(Length::Fill).class(palette::panel()).into()
+}
+
+/// The window's own title bar: the title, dragged to move the window, and the
+/// minimise, maximise and close buttons. Double click maximises.
+fn titlebar<'a>() -> Element<'a, Message> {
+    let name = row::with_capacity(2)
+        .spacing(8)
+        .padding([0, 0, 0, 6])
+        .align_y(Alignment::Center)
+        .push(crate::icons::icon("audio-x-generic-symbolic", 14))
+        .push(text::body("Media Player").size(13).font(cosmic::font::semibold()));
+    let drag = widget::mouse_area(container(name).width(Length::Fill).height(Length::Fill).align_y(Alignment::Center))
+        .on_press(Message::WindowDrag)
+        .on_double_click(Message::WindowMaximise);
+    // The window glyphs come from the player's own icon set, so they line up
+    // and look the same whatever icon theme is installed (white on the close
+    // button's red, since they take the text colour).
+    let win = |glyph: &'static str, label: &'static str, msg: Message, class: cosmic::theme::Button| {
+        button::custom(container(crate::icons::icon(glyph, 16)).center(Length::Fill))
+            .width(Length::Fixed(32.0))
+            .height(Length::Fixed(28.0))
+            .padding(0)
+            .name(label)
+            .on_press(msg)
+            .class(class)
+    };
+    let controls = row::with_capacity(4)
+        .spacing(2)
+        .push(win("lapin-window-mini", "Mini player", Message::Do(Action::ToggleMini), palette::flat()))
+        .push(win("lapin-window-minimise", "Minimise the window", Message::WindowMinimise, palette::flat()))
+        .push(win("lapin-window-maximise", "Maximise the window", Message::WindowMaximise, palette::flat()))
+        .push(win("lapin-window-close", "Close the window", Message::WindowClose, palette::close_button()));
+    let bar = container(row::with_capacity(2).spacing(8).padding([0, 6]).align_y(Alignment::Center).push(drag).push(controls))
+        .width(Length::Fill)
+        .height(Length::Fixed(40.0))
+        .align_y(Alignment::Center)
+        .class(palette::panel());
+    lapin_ux_ui::a11y::group("Title bar", column::with_capacity(2).push(bar).push(palette::line())).into()
 }
 
 /// What a key or the mouse means while a video is shown. Other keys count as

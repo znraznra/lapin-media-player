@@ -42,11 +42,14 @@ impl MenuId {
     /// Width of the button in the bar, so its menu can open right under it.
     fn width(self) -> f32 {
         match self {
-            MenuId::File | MenuId::Edit | MenuId::Help => 56.0,
-            MenuId::View => 60.0,
-            MenuId::Media => 68.0,
-            MenuId::Playlist | MenuId::Window => 80.0,
-            MenuId::Controls => 84.0,
+            MenuId::File => 44.0,
+            MenuId::Edit => 46.0,
+            MenuId::View => 52.0,
+            MenuId::Help => 50.0,
+            MenuId::Media => 60.0,
+            MenuId::Playlist => 72.0,
+            MenuId::Window => 74.0,
+            MenuId::Controls => 78.0,
             MenuId::Video => 0.0,
         }
     }
@@ -521,22 +524,23 @@ impl App {
         for id in MenuId::BAR {
             let current = self.menu.is_some_and(|m| m.id == id);
             bar = bar.push(
-                button::custom(text::body(id.label()))
+                button::custom(container(text::body(id.label())).width(Length::Fill).align_x(Alignment::Center))
                     .name(id.label())
                     .width(Length::Fixed(id.width()))
-                    .padding([6, 8])
-                    .class(lapin_ux_ui::nav_item(current))
+                    .padding([6, 0])
+                    .class(crate::palette::nav(current))
                     .on_press(Message::Menu(id)),
             );
         }
-        lapin_ux_ui::a11y::group("Menu bar", container(bar).padding([4.0, BAR_PADDING]).width(Length::Fill))
+        let bar = column::with_capacity(2).push(container(bar).padding([4.0, BAR_PADDING]).width(Length::Fill)).push(crate::palette::line());
+        lapin_ux_ui::a11y::group("Menu bar", bar)
     }
 
     fn menu_panel(&self, menu: Menu) -> Element<'_, Message> {
         let entries = self.menu_entries(menu);
         let mut col = column::with_capacity(entries.len() + 1).spacing(2);
         let row_button = |label: String, name: String, enabled: bool, msg: Message| {
-            let class = if enabled { lapin_ux_ui::nav_item(false) } else { theme::Button::Text };
+            let class = crate::palette::nav(false);
             button::custom(text::body(label)).name(name).width(Length::Fill).padding([6, 12]).class(class).on_press_maybe(enabled.then_some(msg))
         };
         if menu.sub.is_some() {
@@ -545,7 +549,7 @@ impl App {
         let empty = entries.is_empty();
         for entry in entries {
             col = match entry {
-                Entry::Line => col.push(widget::divider::horizontal::default()),
+                Entry::Line => col.push(container(crate::palette::line()).padding([4, 6])),
                 Entry::Open { label, sub, enabled } => col.push(row_button(format!("{label}  ›"), format!("{label}, submenu"), enabled, Message::SubMenu(Some(sub)))),
                 Entry::Item { label, msg, checked } => {
                     let name = if checked { format!("{label}, on") } else { label.clone() };
@@ -559,7 +563,7 @@ impl App {
         if empty {
             col = col.push(container(text::caption("Nothing here")).padding([6, 12]));
         }
-        let panel = container(scrollable(col)).padding(6).width(Length::Fixed(MENU_WIDTH)).class(theme::Container::Dropdown);
+        let panel = container(scrollable(col)).padding(6).width(Length::Fixed(MENU_WIDTH)).class(crate::palette::menu(8.0));
         // A press between the items stays in the menu.
         let panel = cosmic::widget::mouse_area(panel).on_press(Message::Activity);
         lapin_ux_ui::a11y::group(format!("{} menu", menu.id.label()), panel)
@@ -615,9 +619,9 @@ impl App {
             .spacing(8)
             .align_y(Alignment::Center)
             .push(text::body(count).width(Length::Fill))
-            .push(button::standard("Play next").on_press(Message::PlayNext))
-            .push(button::standard("Play later").on_press(Message::PlayLater))
-            .push(button::standard("Add to playlist").on_press(Message::AddToPlaylist(songs.clone())))
+            .push(crate::palette::plain("Play next").on_press(Message::PlayNext))
+            .push(crate::palette::plain("Play later").on_press(Message::PlayLater))
+            .push(crate::palette::plain("Add to playlist").on_press(Message::AddToPlaylist(songs.clone())))
             .push(button::text("Clear selection").on_press(Message::ClearSelection));
         Some(lapin_ux_ui::a11y::group("Selection", container(bar).padding([4, 16]).width(Length::Fill)))
     }

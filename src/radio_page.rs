@@ -409,11 +409,11 @@ impl App {
     pub(super) fn radio_page(&self) -> Element<'_, Message> {
         let state = &self.radio;
         let on = |msg: Msg| Message::Radio(msg);
-        let mut header = row::with_capacity(3).spacing(8).align_y(Alignment::Center).push(text::title3("Radio").width(Length::Fill));
+        let mut header = row::with_capacity(3).spacing(8).align_y(Alignment::Center).push(crate::palette::h1("Radio").width(Length::Fill));
         if self.stations.iter().any(|s| !s.uuid.is_empty()) {
-            header = header.push(button::standard(if state.updating { "Updating..." } else { "Update stations" }).on_press_maybe((!state.updating).then_some(on(Msg::Update))));
+            header = header.push(crate::palette::plain(if state.updating { "Updating..." } else { "Update stations" }).on_press_maybe((!state.updating).then_some(on(Msg::Update))));
         }
-        header = header.push(button::standard("Add station").on_press(Message::Do(Action::AddStation)));
+        header = header.push(crate::palette::plain("Add station").on_press(Message::Do(Action::AddStation)));
         let mut col = column::with_capacity(self.stations.len() + 6).spacing(8).padding(16).push(header);
         if let Some(note) = &state.note {
             col = col.push(text::caption(note.clone()));
@@ -453,16 +453,16 @@ impl App {
         fields = fields.push(
             row::with_capacity(2)
                 .spacing(8)
-                .push(button::suggested("Save").on_press_maybe(form.ready().then_some(on(Msg::Save))))
-                .push(button::standard("Cancel").on_press(on(Msg::Cancel))),
+                .push(crate::palette::primary("Save").on_press_maybe(form.ready().then_some(on(Msg::Save))))
+                .push(crate::palette::plain("Cancel").on_press(on(Msg::Cancel))),
         );
-        container(a11y::group("Station", fields)).padding(12).class(theme::Container::Card).into()
+        container(a11y::group("Station", fields)).padding(12).class(palette::card()).into()
     }
 
     fn picture<'a>(&self, logo: &str) -> Element<'a, Message> {
         match self.radio.logos.get(logo) {
             Some(h) => a11y::hidden(image(h.clone()).width(Length::Fixed(LOGO_SIDE)).height(Length::Fixed(LOGO_SIDE))),
-            None => container(icon::from_name("network-wireless-symbolic").size(16)).width(Length::Fixed(LOGO_SIDE)).center_x(Length::Fixed(LOGO_SIDE)).into(),
+            None => container(crate::icons::icon("network-wireless-symbolic", 16)).center(Length::Fixed(LOGO_SIDE)).into(),
         }
     }
 
@@ -474,16 +474,16 @@ impl App {
         let mut line = row::with_capacity(6)
             .spacing(8)
             .align_y(Alignment::Center)
-            .push(button::custom(play).width(Length::Fill).padding([6, 12]).class(lapin_ux_ui::nav_item(self.station == Some(i))).on_press(Message::PlayStation(i)));
+            .push(button::custom(play).width(Length::Fill).padding([6, 12]).class(crate::palette::row(self.station == Some(i), false)).on_press(Message::PlayStation(i)));
         if movable {
             let last = self.stations.len() - 1;
             line = line
-                .push(button::icon(icon::from_name("go-up-symbolic")).name("Move station up").on_press_maybe((i > 0).then_some(on(Msg::Move(i, true)))))
-                .push(button::icon(icon::from_name("go-down-symbolic")).name("Move station down").on_press_maybe((i < last).then_some(on(Msg::Move(i, false)))));
+                .push(button::icon(crate::icons::get("go-up-symbolic")).name("Move station up").on_press_maybe((i > 0).then_some(on(Msg::Move(i, true)))))
+                .push(button::icon(crate::icons::get("go-down-symbolic")).name("Move station down").on_press_maybe((i < last).then_some(on(Msg::Move(i, false)))));
         }
-        line.push(button::icon(icon::from_name(if s.favourite { "starred-symbolic" } else { "non-starred-symbolic" })).name(if s.favourite { "Remove from favourites" } else { "Add to favourites" }).on_press(on(Msg::Favourite(i))))
-            .push(button::icon(icon::from_name("document-edit-symbolic")).name("Edit station").on_press(on(Msg::Edit(i))))
-            .push(button::icon(icon::from_name("edit-delete-symbolic")).name("Delete station").on_press(on(Msg::Delete(i))))
+        line.push(button::icon(crate::icons::get(if s.favourite { "starred-symbolic" } else { "non-starred-symbolic" })).name(if s.favourite { "Remove from favourites" } else { "Add to favourites" }).on_press(on(Msg::Favourite(i))))
+            .push(button::icon(crate::icons::get("document-edit-symbolic")).name("Edit station").on_press(on(Msg::Edit(i))))
+            .push(button::icon(crate::icons::get("edit-delete-symbolic")).name("Delete station").on_press(on(Msg::Delete(i))))
             .into()
     }
 
@@ -500,13 +500,13 @@ impl App {
             .push(field("Station name", &state.query.name, Msg::Name))
             .push(field("Genre", &state.query.genre, Msg::Genre))
             .push(field("Country", &state.query.country, Msg::Country))
-            .push(button::suggested("Search").on_press_maybe((!state.busy).then_some(on(Msg::Search))));
+            .push(crate::palette::primary("Search").on_press_maybe((!state.busy).then_some(on(Msg::Search))));
         if state.searched || state.error.is_some() || state.busy {
-            search = search.push(button::standard("Close results").on_press(on(Msg::CloseResults)));
+            search = search.push(crate::palette::plain("Close results").on_press(on(Msg::CloseResults)));
         }
         let mut col = column::with_capacity(state.results.len() + 5)
             .spacing(8)
-            .push(text::title4("Find stations"))
+            .push(crate::palette::h2("Find stations"))
             .push(text::caption(DIRECTORY))
             .push(search);
         for (i, f) in state.results.iter().enumerate() {
@@ -516,8 +516,8 @@ impl App {
                 row::with_capacity(2)
                     .spacing(8)
                     .align_y(Alignment::Center)
-                    .push(button::custom(info).width(Length::Fill).padding([6, 12]).class(lapin_ux_ui::nav_item(false)).on_press(on(Msg::PlayFound(i))))
-                    .push(button::standard(if saved { "Added" } else { "Add" }).on_press_maybe((!saved).then_some(on(Msg::AddFound(i))))),
+                    .push(button::custom(info).width(Length::Fill).padding([6, 12]).class(crate::palette::row(false, false)).on_press(on(Msg::PlayFound(i))))
+                    .push(crate::palette::plain(if saved { "Added" } else { "Add" }).on_press_maybe((!saved).then_some(on(Msg::AddFound(i))))),
             );
         }
         if state.busy {
@@ -528,7 +528,7 @@ impl App {
             col = col.push(text::body("No stations match."));
         }
         if state.more && !state.busy {
-            col = col.push(button::standard("Show more").on_press(on(Msg::More)));
+            col = col.push(crate::palette::plain("Show more").on_press(on(Msg::More)));
         }
         a11y::group("Find stations", col)
     }

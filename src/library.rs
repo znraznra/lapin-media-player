@@ -39,6 +39,8 @@ pub struct Meta {
     pub year: u32,
     pub disc: u32,
     pub number: u32,
+    /// Length in seconds (0: unknown).
+    pub duration: u32,
 }
 
 pub fn kind_of(path: &Path) -> Option<Kind> {

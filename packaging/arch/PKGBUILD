@@ -21,7 +21,7 @@ depends=(
     'xdg-utils' 'xdg-desktop-portal' 'cosmic-icon-theme'
 )
 makedepends=('cargo' 'git')
-options=('!lto' '!strip' '!debug')
+options=('!lto' '!strip')
 
 _src="$startdir/../.."
 
@@ -96,6 +96,8 @@ build() {
         done
         rm -f "$srcdir/.repatched"
     fi
+    # Keep the build folder out of the binary's debug info and panic messages
+    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$srcdir=/build"
     CARGO_HOME="$home" CARGO_TARGET_DIR="$srcdir/target" cargo build --frozen --release
 }
 

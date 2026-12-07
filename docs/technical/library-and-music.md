@@ -4,7 +4,7 @@
 
 ## Two views
 
-- **Music library**: a search box and a sidebar with Listen Now, Browse (Genres, Years, Composers, Folders), Radio, Library (Recently Added, Artists, Albums, Songs, Favourite Songs, Videos, Made for You), your Playlists and Settings, plus a transport bar (previous, play/pause, next, shuffle, repeat, seek, volume, output device, queue). Below 900 px wide the volume slider folds into a speaker button that opens it under the bar. The window cannot be made narrower than 720 px. Cards show album pictures, or a coloured tile where there is none.
+- **Music library**: a search box and a sidebar with Listen Now, Browse (Genres, Years, Composers, Folders), Radio, Library (Recently Added, Artists, Albums, Songs, Favourite Songs, Videos, Made for You), your Playlists and Settings, plus a transport bar (previous, play/pause, next, shuffle, repeat, seek, volume, output device, queue). Below 900 px wide the volume slider folds into a speaker button that opens it under the bar. The window cannot be made narrower than 720 px. Cards show album pictures, or a coloured tile where there is none. Song lists show a header row with Title, Album and Time columns; the time comes from the file.
 - **Video mode**: Videos lists the video files found; playing one shows the picture inside the window (see below) with the playlist beside it.
 
 ## Music pages
@@ -12,10 +12,10 @@
 - Listen Now has shelves for Top Picks, Recently Played and Recently Added. "See all" opens the whole list, and Back returns.
 - Albums, artists, genres, years, composers and folders each open their own page with Play, Shuffle and Add to playlist. Albums are grouped by album name and album artist, so two albums with the same name stay apart, also when their files share a folder. Their songs are in disc and track order; the disc comes from the tag, or from a disc folder such as CD1.
 - Playlists are listed in the sidebar. A playlist page plays, shuffles, renames and deletes it (deleting asks first), and moves or removes songs. Songs are added from a song row or a whole page. Playlists are kept in `playlists.json` in the player's folder; if that file cannot be read the player says so and does not write over it.
-- Genre, year, composer, album artist, disc and track number come from the tags. Without tags, or with tag reading switched off, those lists stay empty.
+- Genre, year, composer, album artist, disc and track number come from the tags. Length comes from the same file probe as the tags, and fills the Time column. Without tags, or with tag reading switched off, those lists stay empty and the Time column is blank. The first start after this change reads the tags again, because the cache format changed.
 - Searching shows matching songs.
 
-The window follows the system light or dark theme and does not set a theme of its own.
+The window follows the system light or dark theme. Buttons, text and the selection colour come from COSMIC. The background and card surfaces are fixed colours from the prototype in dark mode and a matching light set (`src/palette.rs`).
 
 
 ## How it works
