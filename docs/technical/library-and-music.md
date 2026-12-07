@@ -1,0 +1,40 @@
+# Library and music
+
+[Back to the technical reference](../TECHNICAL.md)
+
+## Two views
+
+- **Music library**: a search box and a sidebar with Listen Now, Browse (Genres, Years, Composers, Folders), Radio, Library (Recently Added, Artists, Albums, Songs, Favourite Songs, Videos, Made for You), your Playlists and Settings, plus a transport bar (previous, play/pause, next, shuffle, repeat, seek, volume, output device, queue). Cards show album pictures, or a coloured tile where there is none.
+- **Video mode**: Videos lists the video files found; playing one shows the picture inside the window (see below) with the playlist beside it.
+
+## Music pages
+
+- Listen Now has shelves for Top Picks, Recently Played and Recently Added. "See all" opens the whole list, and Back returns.
+- Albums, artists, genres, years, composers and folders each open their own page with Play, Shuffle and Add to playlist. Albums are grouped by album name and album artist, so two albums with the same name stay apart, also when their files share a folder. Their songs are in disc and track order; the disc comes from the tag, or from a disc folder such as CD1.
+- Playlists are listed in the sidebar. A playlist page plays, shuffles, renames and deletes it (deleting asks first), and moves or removes songs. Songs are added from a song row or a whole page. Playlists are kept in `playlists.json` in the player's folder; if that file cannot be read the player says so and does not write over it.
+- Genre, year, composer, album artist, disc and track number come from the tags. Without tags, or with tag reading switched off, those lists stay empty.
+- Searching shows matching songs.
+
+The window follows the system light or dark theme and does not set a theme of its own.
+
+
+## How it works
+
+- The scan walks Music and Videos in the background and builds the library from file names and folders (artist and album from the folder layout). Music tags are then read in the background and replace those names, and covers are looked up (see "Dialogs, tags, covers and Settings"). Tags mpv reports while a file plays are shown in the transport bar and the desktop's media controls.
+- Open and import/export ask for a path or address in a strip above the transport bar. `.m3u` and `.pls` playlists load; the queue exports as `.m3u`.
+- Open takes a path, `~/...`, a `file://` address (percent codes are decoded) or a web address. Relative paths are resolved against the current folder, and an exported playlist always holds absolute paths. Playlists keep `=` in plain `.m3u` paths, apply `.pls` rules only inside `[playlist]`, and drop entries with a web address that is not http, https, mms, rtmp or rtsp. A target with a line break is refused on export.
+- Files with names that are not valid UTF-8 are skipped by the scan, and the player shows how many entries it could not read.
+- A file that fails to open is skipped; when every queue item fails in a row playback stops with a notice instead of cycling. Repeat One does not replay a failed file. mpv's end-of-file event for the file being replaced is ignored, so changing tracks never skips one. A refused seek (for example in a live stream) puts the position back and shows a notice. Streams are not counted in play counts.
+- If the stations file cannot be read, the player shows a notice and does not overwrite it; a missing file just means no stations yet.
+- Without `XDG_RUNTIME_DIR` the mpv socket lives in a private (0700) folder under the temp directory, removed on exit. mpv is stopped if it does not start in time.
+- Play counts are kept in `~/.config/dev.lapinux.MediaPlayer/plays.json` and the time each file was last played in `played.json` beside it. They drive Listen Now and Made for You, and clearing the play history removes both. If they cannot be saved, the player says so. Stations are saved in the same folder, written atomically.
+- Icon-only buttons have accessible names and the surfaces are grouped with `lapin_ux_ui::a11y::group`.
+
+
+## Favourites, output device, mini player
+
+- Favourite Songs: a star on every song row and on the transport card. The list is kept in `~/.config/dev.lapinux.MediaPlayer/favourites.json`.
+- Output device: the speaker button (or View, Output device) lists the outputs mpv finds (`audio-device-list`) and switches with `audio-device`. The choice is saved in `output-device` in the player's own folder and applied when mpv starts. It never touches the desktop's sound settings.
+- Mini player: View, Mini player shrinks the window to the transport bar with a "Full player" button to come back. If a typed path is needed (a file dialog cannot open), the full player comes back to show the prompt.
+
+
