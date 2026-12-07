@@ -1841,7 +1841,8 @@ impl App {
     fn video_page(&self) -> Element<'_, Message> {
         let size = self.video_size.clone();
         let frame = self.frame.clone();
-        let show_bar = video::bar_visible(self.now.paused, self.last_activity.elapsed());
+        // an open volume slider (narrow window) keeps the bar it hangs from
+        let show_bar = video::bar_visible(self.now.paused, self.last_activity.elapsed()) || (self.vol_open && self.window_width < NARROW_WIDTH);
         let paused = self.now.paused;
         let title = if self.playing.is_some() || self.station.is_some() { self.now.title.clone() } else { "Nothing playing".to_string() };
         let shown = self.drag.map(f64::from).unwrap_or(if self.now.dur > 0.0 { self.now.pos / self.now.dur } else { 0.0 });
@@ -2367,7 +2368,10 @@ impl App {
             }
             Message::Volume(v) => self.set_volume(f64::from(v)),
             Message::WindowResized(size) => self.window_width = size.width,
-            Message::ToggleVolumePop => self.vol_open = !self.vol_open,
+            Message::ToggleVolumePop => {
+                self.vol_open = !self.vol_open;
+                self.last_activity = std::time::Instant::now();
+            }
             Message::Scanned(id, t, skipped) => {
                 if id != self.scan_id {
                     return Task::none();
