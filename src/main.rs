@@ -122,6 +122,11 @@ fn float_right(panel: Element<'_, Message>) -> widget::Container<'_, Message, co
     container(panel).width(Length::Fill).align_x(Alignment::End).padding([0, 8])
 }
 
+/// The mini player's window: the title bar, the music bar and the way back.
+const MINI_SIZE: Size = Size::new(760.0, 260.0);
+/// The smallest the full player's window can be made.
+const FULL_LEAST: Size = Size::new(720.0, 420.0);
+
 /// Below this window width the transport bar folds its volume slider into a
 /// speaker button, as the prototype does at 900 px.
 const NARROW_WIDTH: f32 = 900.0;
@@ -1243,8 +1248,11 @@ impl App {
             Action::ToggleMini => {
                 self.mini = !self.mini;
                 if let Some(id) = self.core.main_window_id() {
-                    let size = if self.mini { Size::new(760.0, 150.0) } else { Size::new(1100.0, 720.0) };
-                    return cosmic::iced::window::resize(id, size);
+                    // a maximised window ignores a new size, and the full player's
+                    // smallest size is taller than the mini player
+                    let (size, least) = if self.mini { (MINI_SIZE, MINI_SIZE) } else { (Size::new(1100.0, 720.0), FULL_LEAST) };
+                    let limit = cosmic::iced::window::set_min_size(id, Some(least)).chain(cosmic::iced::window::resize(id, size));
+                    return if self.mini { cosmic::iced::window::maximize(id, false).chain(limit) } else { limit };
                 }
             }
             Action::Show(s) => self.show_section(s),
@@ -2925,7 +2933,7 @@ fn main() -> cosmic::iced::Result {
         .init();
     let start: Vec<String> = std::env::args().skip(1).map(|a| open_target(&a)).collect();
     cosmic::app::run::<App>(
-        Settings::default().size(Size::new(1100.0, 720.0)).size_limits(cosmic::iced::Limits::NONE.min_width(720.0).min_height(420.0)),
+        Settings::default().size(Size::new(1100.0, 720.0)).size_limits(cosmic::iced::Limits::NONE.min_width(FULL_LEAST.width).min_height(FULL_LEAST.height)),
         start,
     )
 }
