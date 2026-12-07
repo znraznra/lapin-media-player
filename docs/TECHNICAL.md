@@ -14,7 +14,7 @@ This is the overview of how Lapin Media Player is built and what each part does.
 | [Settings](technical/settings.md) | Every page of the Settings screen and where its values are kept |
 | [Testing status](technical/testing-status.md) | What is compiled and unit-tested, and what still needs a real display |
 
-Open items (always on top, equaliser, gapless playback) are in the [roadmap](ROADMAP.md).
+The one open item (always on top) is in the [roadmap](ROADMAP.md).
 
 ## Privacy rule
 

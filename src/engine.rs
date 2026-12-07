@@ -116,6 +116,11 @@ impl Engine {
     pub fn load(&self, target: &str) {
         self.command(vec![json!("loadfile"), json!(target), json!("replace")]);
     }
+    /// Queues a file behind the one that is playing, so the engine can go on to
+    /// it without a gap.
+    pub fn preload(&self, target: &str) {
+        self.command(vec![json!("loadfile"), json!(target), json!("append")]);
+    }
     pub fn stop(&self) {
         self.command(vec![json!("stop")]);
     }
@@ -286,6 +291,7 @@ pub fn args(socket: &Path) -> Vec<String> {
         "--force-window=no".into(),
         "--audio-display=no".into(),
         "--keep-open=no".into(),
+        "--gapless-audio=yes".into(),
         "--title=Lapin Media Player".into(),
         "--wayland-app-id=dev.lapinux.MediaPlayer.Video".into(),
     ]

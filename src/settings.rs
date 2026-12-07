@@ -24,6 +24,29 @@ pub const DOUBLE_CLICKS: [&str; 3] = ["Full screen", "Play or pause", "Nothing"]
 /// What the scroll wheel over the video does.
 pub const WHEELS: [&str; 3] = ["Volume", "Seek", "Nothing"];
 
+/// The equaliser's bands: centre in hertz and the name shown.
+pub const EQ_BANDS: [(u32, &str); 10] = [
+    (32, "32 Hz"),
+    (64, "64 Hz"),
+    (125, "125 Hz"),
+    (250, "250 Hz"),
+    (500, "500 Hz"),
+    (1000, "1 kHz"),
+    (2000, "2 kHz"),
+    (4000, "4 kHz"),
+    (8000, "8 kHz"),
+    (16000, "16 kHz"),
+];
+/// The most a band can be raised or lowered, in decibels.
+pub const EQ_LIMIT: i8 = 12;
+/// One press of a band's buttons, in decibels.
+pub const EQ_STEP: i8 = 2;
+
+/// A band's gain after a press: `dir` is -1, 1, or 0 for back to flat.
+pub fn eq_step(gain: i8, dir: i8) -> i8 {
+    if dir == 0 { 0 } else { gain.saturating_add(EQ_STEP * dir.signum()).clamp(-EQ_LIMIT, EQ_LIMIT) }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -53,6 +76,13 @@ pub struct Settings {
     pub channels: String,
     /// Even out loud and quiet parts.
     pub normalise: bool,
+    /// Apply the equaliser.
+    pub equaliser: bool,
+    /// The equaliser's gain per band in decibels, in `EQ_BANDS` order.
+    pub eq_gains: [i8; 10],
+    /// Play one song into the next without a gap when the next is a file on
+    /// this computer.
+    pub gapless: bool,
     /// The picture shape each video starts with: a name from `video::ASPECTS`.
     pub aspect: String,
     /// The colour adjustments each video starts with, in `video::COLOURS` order.
@@ -100,6 +130,9 @@ impl Default for Settings {
             speed_percent: 100,
             channels: CHANNELS[0].0.to_string(),
             normalise: false,
+            equaliser: false,
+            eq_gains: [0; 10],
+            gapless: true,
             aspect: video::ASPECTS[0].0.to_string(),
             colours: [0; 5],
             shot_folder: String::new(),
@@ -201,6 +234,24 @@ impl Settings {
         self.colours.map(|c| c.clamp(-100, 100))
     }
 
+    /// The sound filter chain for the engine: loudness evening and the
+    /// equaliser, empty when neither is on.
+    pub fn audio_filter(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.normalise {
+            parts.push("dynaudnorm".into());
+        }
+        if self.equaliser {
+            for (&(hz, _), gain) in EQ_BANDS.iter().zip(self.eq_gains) {
+                let gain = gain.clamp(-EQ_LIMIT, EQ_LIMIT);
+                if gain != 0 {
+                    parts.push(format!("equalizer=f={hz}:t=o:w=1:g={gain}"));
+                }
+            }
+        }
+        if parts.is_empty() { String::new() } else { format!("lavfi=[{}]", parts.join(",")) }
+    }
+
     /// The settings that are plain engine options, for either engine. `font` is
     /// the system's interface font.
     pub fn engine_options(&self, font: &str) -> Vec<(&'static str, String)> {
@@ -209,7 +260,7 @@ impl Settings {
         let mut out = vec![
             ("replaygain", value_of(&REPLAYGAIN, &self.replaygain).to_string()),
             ("audio-channels", value_of(&CHANNELS, &self.channels).to_string()),
-            ("af", if self.normalise { "lavfi=[dynaudnorm]".to_string() } else { String::new() }),
+            ("af", self.audio_filter()),
             ("deinterlace", yes_no(self.deinterlace)),
             ("video-aspect-override", value_of(&video::ASPECTS, &self.aspect).to_string()),
             ("sub-font", font.to_string()),
@@ -262,6 +313,29 @@ mod tests {
 
     fn option<'a>(list: &'a [(&str, String)], name: &str) -> Option<&'a str> {
         list.iter().find(|(n, _)| *n == name).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn audio_filter_joins_evening_and_equaliser() {
+        let mut s = Settings::default();
+        assert_eq!(s.audio_filter(), "");
+        s.eq_gains[0] = 4;
+        assert_eq!(s.audio_filter(), "", "bands do nothing while the equaliser is off");
+        s.equaliser = true;
+        assert_eq!(s.audio_filter(), "lavfi=[equalizer=f=32:t=o:w=1:g=4]");
+        s.normalise = true;
+        s.eq_gains[9] = -100;
+        assert_eq!(s.audio_filter(), "lavfi=[dynaudnorm,equalizer=f=32:t=o:w=1:g=4,equalizer=f=16000:t=o:w=1:g=-12]");
+        s.equaliser = false;
+        assert_eq!(s.audio_filter(), "lavfi=[dynaudnorm]");
+    }
+
+    #[test]
+    fn equaliser_steps_stay_in_range() {
+        assert_eq!(eq_step(0, 1), 2);
+        assert_eq!(eq_step(12, 1), 12);
+        assert_eq!(eq_step(-11, -1), -12);
+        assert_eq!(eq_step(8, 0), 0);
     }
 
     #[test]

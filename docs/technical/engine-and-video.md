@@ -31,3 +31,6 @@ When libmpv cannot start, video falls back to this process and opens in mpv's ow
 - If libmpv cannot be initialised or its render context cannot be created, the video engine stops, or the picture keeps failing to draw (30 tries in a row), the player says so and plays video in mpv's own window instead. A video that was playing opens there again from the beginning, and is not counted as another play.
 
 
+
+- **Equaliser.** Settings, Audio: ten bands (32 Hz to 16 kHz), each plus or minus 12 dB in steps of 2. The bands are sent as ffmpeg `equalizer` filters in the engine's `af` option together with the loudness evening, and only bands away from 0 are sent.
+- **Gapless playback.** Music engine only, and only for files on this computer. In the last 12 seconds of a song (songs of 20 seconds or more) the player appends the next one to the engine (`loadfile ... append`, with `--gapless-audio=yes`). When the engine ends the song and goes on by itself, the player follows (`adopt_preloaded`) without loading anything. If the queue changed in between, the usual step is taken instead. It is not used for radio, video or repeat-one, and Settings, Audio can turn it off.
