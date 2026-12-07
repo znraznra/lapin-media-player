@@ -104,6 +104,9 @@ fn float_right(panel: Element<'_, Message>) -> widget::Container<'_, Message, co
     container(panel).width(Length::Fill).align_x(Alignment::End).padding([0, 8])
 }
 
+/// Below this window width the transport bar folds its volume slider into a
+/// speaker button, as the prototype does at 900 px.
+const NARROW_WIDTH: f32 = 900.0;
 const TUNES: [video::Tune; 4] = [video::Tune::SubDelay, video::Tune::AudioDelay, video::Tune::SubScale, video::Tune::SubPos];
 
 /// The panels that open above the video control bar, one at a time.
@@ -380,6 +383,10 @@ enum Message {
     Shutdown,
     /// The size of the picture area.
     AreaSize(Size),
+    /// The window was resized. Narrow windows fold the volume slider away.
+    WindowResized(Size),
+    /// Shows or hides the volume slider of a narrow window.
+    ToggleVolumePop,
     /// The pointer moved over the picture.
     Pointer(Point),
     /// A menu entry was chosen: the menu closes, then the message is handled.
@@ -432,6 +439,10 @@ struct App {
     /// Station being played, so the star and the stream title can follow it.
     station: Option<usize>,
     show_queue: bool,
+    /// Width of the window. Under `NARROW_WIDTH` the volume slider is folded away.
+    window_width: f32,
+    /// The volume slider of a narrow window is open.
+    vol_open: bool,
     /// Properties or the tag editor, under the transport bar.
     panel: Option<info::Panel>,
     /// Tells a late answer for an earlier panel apart.
@@ -1671,13 +1682,16 @@ impl App {
                 card = card.push(icon_btn(if fav { "starred-symbolic" } else { "non-starred-symbolic" }, if fav { "Remove from favourites" } else { "Add to favourites" }, Message::ToggleFavourite(item.target.clone())));
             }
         }
-        let volume = slider(0.0..=100.0f32, self.volume.min(100.0) as f32, Message::Volume).name("Volume").class(lapin_ux_ui::slider()).width(Length::Fixed(110.0));
+        let volume = || slider(0.0..=100.0f32, self.volume.min(100.0) as f32, Message::Volume).name("Volume").class(lapin_ux_ui::slider()).width(Length::Fixed(110.0));
         let vol_icon = if self.muted || self.volume <= 0.0 { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" };
-        let mut right = row::with_capacity(5)
-            .spacing(4)
-            .align_y(Alignment::Center)
-            .push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute)))
-            .push(volume);
+        // a narrow window keeps only a speaker button, and its slider opens under the bar
+        let narrow = self.window_width < NARROW_WIDTH;
+        let mut right = row::with_capacity(5).spacing(4).align_y(Alignment::Center);
+        if narrow {
+            right = right.push(icon_btn("audio-volume-high-symbolic", "Volume", Message::ToggleVolumePop).selected(self.vol_open));
+        } else {
+            right = right.push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute))).push(volume());
+        }
         // full screen shows only the picture and these controls, so there is no panel to open
         if !self.fullscreen {
             right = right
@@ -1685,7 +1699,17 @@ impl App {
                 .push(icon_btn("view-list-symbolic", "Queue", Message::Do(Action::ToggleQueue)).selected(self.show_queue || self.inline_queue()));
         }
         let bar = row::with_capacity(3).spacing(20).align_y(Alignment::Center).push(left).push(container(card).width(Length::FillPortion(3)).padding([6, 12]).class(theme::Container::Card)).push(right);
-        container(lapin_ux_ui::a11y::group("Playback controls", bar)).padding([6, 12]).width(Length::Fill).into()
+        let mut controls = column::with_capacity(2).push(bar);
+        if narrow && self.vol_open {
+            let pop = row::with_capacity(3)
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(widget::Space::new().width(Length::Fill))
+                .push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute)))
+                .push(volume());
+            controls = controls.push(pop);
+        }
+        container(lapin_ux_ui::a11y::group("Playback controls", controls)).padding([6, 12]).width(Length::Fill).into()
     }
 
     /// The section picked in the sidebar, when no page is open over it.
@@ -2195,6 +2219,8 @@ impl App {
                 }
             }
             Message::Volume(v) => self.set_volume(f64::from(v)),
+            Message::WindowResized(size) => self.window_width = size.width,
+            Message::ToggleVolumePop => self.vol_open = !self.vol_open,
             Message::Scanned(id, t, skipped) => {
                 if id != self.scan_id {
                     return Task::none();
@@ -2360,6 +2386,8 @@ impl cosmic::Application for App {
             playing: None,
             station: None,
             show_queue: false,
+            window_width: 1100.0,
+            vol_open: false,
             hide_video_queue: false,
             scan_wanted: false,
             devices: Vec::new(),
@@ -2481,6 +2509,7 @@ impl cosmic::Application for App {
             engine::subscription().map(Message::Engine),
             mpris::subscription().map(Message::Mpris),
             video::subscription(self.settings.gpu_video, self.settings.direct_video, self.video_size.clone(), self.full_flag.clone()).map(Message::Video),
+            cosmic::iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
         ];
         // Escape also closes menus and panels when no video is shown
         if (self.menu.is_some() || self.panel.is_some() || self.prefs.capturing.is_some()) && !self.video_on {

@@ -41,7 +41,7 @@ Nothing below has been seen on a screen yet. The full list, with the exact steps
 
 - **Music pages**: each sidebar entry, albums, artists, Browse lists, playlists (make, rename, reorder, delete), in light and dark.
 - **Video in the window**: the picture resizes with the window, the control bar hides and returns, full screen, subtitles, audio and subtitle menus, speed, A-B repeat, chapters, and picture rotation and colour.
-- **Menus, tags and settings**: the menu bar in a narrow window, the video right-click menu, tag and cover editing on a copy of a song, every Settings page.
+- **Menus, tags and settings**: the menu bar and the folded volume button in a narrow window, the video right-click menu, tag and cover editing on a copy of a song, every Settings page.
 - **Radio**: search, playing a result, adding and editing your own station with a logo, and what happens with the network off.
 - **Media keys, sleep and the mini player**: keys while the window is hidden, the sleep inhibitor during playback, and the mini player.
 - **The experimental direct route**: video sent straight to the screen, off by default, with its own checks in the testing status file.
