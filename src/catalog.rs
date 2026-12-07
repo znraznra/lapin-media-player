@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! What the music pages show: albums, artists, genres, years, composers,
 //! folders and what was played lately. Plain data over the library's tracks, which
 //! are referred to by their position in the library.

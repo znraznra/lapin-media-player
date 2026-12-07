@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! Media keys and the desktop's "now playing" controls (MPRIS), plus a logind
 //! idle/sleep inhibitor while something plays. The shell, lock screen and any
 //! `playerctl` talk to the player through the session bus name

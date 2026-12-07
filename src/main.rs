@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! Lapin Media Player (#222): music library, radio and video, on an mpv engine.
 //! It follows the light or dark choice of the session like every other Lapin
 //! window. The network is used only when the user asks: playing an address or

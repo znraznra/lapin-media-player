@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! The mpv engine. Lapin Media Player starts its own `mpv` (never touches the
 //! system's settings: it reads `~/.config/dev.lapinux.MediaPlayer/mpv/` only)
 //! and talks to it over mpv's JSON IPC socket. mpv stays a separate program,

@@ -1,12 +1,12 @@
 # Media Player (`lapin-ux-media-player`)
 
-An offline player for music and video, with internet radio when you ask for it (#222). App ID `dev.lapinux.MediaPlayer`, package `lapin-ux-media-player`. Start search finds "Media Player"; About and Apps say "Lapin Media Player". Nothing leaves the computer until you ask for it: playing a station, typing a web address into Open, searching or updating from the station directory, or adding or saving a station that has a logo.
+An offline player for music and video, with internet radio when you ask for it (znraznra/lapin-ux#222). App ID `dev.lapinux.MediaPlayer`, package `lapin-media-player`. Start search finds "Media Player"; About and Apps say "Lapin Media Player". Nothing leaves the computer until you ask for it: playing a station, typing a web address into Open, searching or updating from the station directory, or adding or saving a station that has a logo.
 
 ## Engine
 
 The player runs `mpv` as its own process and drives it over mpv's JSON IPC socket (`--input-ipc-server`). Reasons:
 
-- For this engine mpv stays a separate program that is not linked into the player. It needs no fork patches (`git diff packaging/` shows no change to any `*.patch`). The video engine is different: the player links libmpv for it.
+- For this engine mpv stays a separate program that is not linked into the player. The video engine is different: the player links libmpv for it.
 - A codec crash ends mpv, not the window. The player shows that playback stopped.
 - Music and radio use this process only. Video is the one exception, see "Video in the window" below.
 - mpv runs with `--config-dir=~/.config/dev.lapinux.MediaPlayer/mpv`, so stock mpv is never changed. `~/.config/mpv/mpv.conf` is read only when you press "Copy my mpv settings" (see Settings).
@@ -90,11 +90,11 @@ Limits: custom tag frames and extended file attributes may be dropped by a save,
 
 ## Default player
 
-The package ships `/usr/share/applications/lapinux-mimeapps.list`, the desktop-specific defaults file for `XDG_CURRENT_DESKTOP=LapinUX`. Only a Lapin session reads it, other desktops never do, and `~/.config/mimeapps.list` still wins over it. Nothing is written into the user's own `mimeapps.list`, so no `items()` entry is needed, and it is removed with the package.
+This package ships `/usr/share/applications/lapinux-mimeapps.list`, the desktop-specific defaults file for `XDG_CURRENT_DESKTOP=LapinUX`, which names this player for audio and video. Only a Lapin session reads it, other desktops never do, and `~/.config/mimeapps.list` still wins over it. Nothing is written into the user's own `mimeapps.list`, so no `items()` entry is needed, and removing the package removes the file.
 
 ## Coexistence
 
-The player writes only its own `dev.lapinux.MediaPlayer` folder, so nothing is added to `items()` in `tools/lapin-ux-uninstall`. It replaces no COSMIC package, so nothing goes in `LAPIN_PKGS` or `STOCK`. Uninstalling never deletes the library data folder.
+The player writes only its own `dev.lapinux.MediaPlayer` folder, so nothing is added to `items()` in Lapin UX's `tools/lapin-ux-uninstall`. It replaces no COSMIC package, so nothing goes in `LAPIN_PKGS` or `STOCK` there. Uninstalling never deletes the library data folder.
 
 ## Dialogs, tags and covers
 

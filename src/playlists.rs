@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! The playlists shown in the sidebar, kept in `playlists.json` in the player's
 //! folder. Playlist files (.m3u, .pls) are opened and written elsewhere.
 
