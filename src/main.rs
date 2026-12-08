@@ -123,8 +123,10 @@ fn float_right(panel: Element<'_, Message>) -> widget::Container<'_, Message, co
     container(panel).width(Length::Fill).align_x(Alignment::End).padding([0, 8])
 }
 
-/// The mini player's window: the title bar, the music bar and the way back.
-const MINI_SIZE: Size = Size::new(760.0, 260.0);
+/// The mini player's window: the title bar (41 px) and the music bar (about
+/// 106 px). The bar fills whatever height is left, so a pixel or two either way
+/// never shows as a gap.
+const MINI_SIZE: Size = Size::new(760.0, 150.0);
 /// The full player's window when it opens or comes back from the mini player.
 const FULL_SIZE: Size = Size::new(1100.0, 720.0);
 /// The smallest the full player's window can be made.
@@ -1325,6 +1327,7 @@ impl App {
                     return cosmic::iced::window::minimize(id, true);
                 }
             }
+            Action::Maximise if self.mini => {}
             Action::Maximise => {
                 if let Some(id) = self.core.main_window_id() {
                     return cosmic::iced::window::toggle_maximize(id);
@@ -1772,16 +1775,18 @@ impl App {
         }
         let volume = || slider(0.0..=100.0f32, self.volume.min(100.0) as f32, Message::Volume).name("Volume").class(lapin_ux_ui::slider()).width(Length::Fixed(110.0));
         let vol_icon = if self.muted || self.volume <= 0.0 { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" };
-        // a narrow window keeps only a speaker button, and its slider opens under the bar
-        let narrow = self.window_width < NARROW_WIDTH;
+        // a narrow window keeps only a speaker button, and its slider opens under
+        // the bar; the mini player has no room below, so it keeps both in the bar
+        let narrow = !self.mini && self.window_width < NARROW_WIDTH;
         let mut right = row::with_capacity(5).spacing(4).align_y(Alignment::Center);
         if narrow {
             right = right.push(icon_btn("audio-volume-high-symbolic", "Volume", Message::ToggleVolumePop).class(palette::disc(self.vol_open)));
         } else {
             right = right.push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute))).push(volume());
         }
-        // full screen shows only the picture and these controls, so there is no panel to open
-        if !self.fullscreen {
+        // full screen shows only the picture and these controls, and the mini
+        // player only the bar, so there is no panel to open
+        if !self.fullscreen && !self.mini {
             right = right
                 .push(icon_btn("audio-headphones-symbolic", "Output device", Message::Do(Action::ToggleDevices)).class(palette::disc(self.show_devices)))
                 .push(icon_btn("view-list-symbolic", "Queue", Message::Do(Action::ToggleQueue)).class(palette::disc(self.show_queue || self.inline_queue())));
@@ -1798,6 +1803,10 @@ impl App {
             controls = controls.push(pop);
         }
         let bar = container(controls).padding([8, 12]).width(Length::Fill).class(palette::panel());
+        if self.mini {
+            // the bar is the whole window below the title bar
+            return lapin_ux_ui::a11y::group("Playback controls", bar.height(Length::Fill).align_y(Alignment::Center));
+        }
         lapin_ux_ui::a11y::group("Playback controls", column::with_capacity(2).push(bar).push(palette::line()))
     }
 
@@ -2202,6 +2211,8 @@ impl App {
             Message::CloseMenu => self.menu = None,
             Message::WindowDrag => return self.core.drag(None),
             Message::WindowMinimise => return self.core.minimize(None),
+            // the mini player can't be maximised
+            Message::WindowMaximise if self.mini => {}
             Message::WindowMaximise => return self.core.toggle_maximize(None),
             Message::WindowClose => {
                 // the same shutdown as the window's close request, so the engines stop first
@@ -2803,13 +2814,12 @@ impl App {
             return container(lapin_ux_ui::a11y::group("Video", page)).width(Length::Fill).height(Length::Fill).into();
         }
         if self.mini {
-            let back = button::text("Full player").class(palette::btn(false)).padding([6, 12]).on_press(Message::Do(Action::ToggleMini));
-            let mut page = column::with_capacity(4).push(self.transport());
+            // the title bar's box button goes back to the full player
+            let mut page = column::with_capacity(3).push(self.transport());
             for msg in self.messages() {
                 page = page.push(container(text::body(msg.clone())).padding([4, 16]));
             }
-            let page = page.push(container(back).padding([8, 12]));
-            return container(lapin_ux_ui::a11y::group("Mini player", column::with_capacity(2).push(titlebar()).push(page))).class(palette::background()).width(Length::Fill).height(Length::Fill).into();
+            return container(lapin_ux_ui::a11y::group("Mini player", column::with_capacity(2).push(titlebar(true)).push(page))).class(palette::background()).width(Length::Fill).height(Length::Fill).into();
         }
         let body = match self.pages.last() {
             Some(page) => self.page_view(page),
@@ -2859,7 +2869,7 @@ impl App {
         page = page.push(palette::line()).push(status_bar(self));
         // an open menu is drawn over everything under the bar
         let below = self.with_bar_menu(page.into());
-        let page = column::with_capacity(3).push(titlebar()).push(self.menu_bar()).push(below);
+        let page = column::with_capacity(3).push(titlebar(false)).push(self.menu_bar()).push(below);
         let mut page = cosmic::iced::widget::stack![page].width(Length::Fill).height(Length::Fill);
         if self.about {
             page = page.push(about_dialog());
@@ -2914,17 +2924,19 @@ fn status_bar(app: &App) -> Element<'_, Message> {
 }
 
 /// The window's own title bar: the title, dragged to move the window, and the
-/// minimise, maximise and close buttons. Double click maximises.
-fn titlebar<'a>() -> Element<'a, Message> {
+/// mini player, minimise, maximise and close buttons. Double click maximises.
+/// The mini player can't be maximised, so it has no maximise button.
+fn titlebar<'a>(mini: bool) -> Element<'a, Message> {
     let name = row::with_capacity(2)
         .spacing(8)
         .padding([0, 0, 0, 6])
         .align_y(Alignment::Center)
         .push(crate::icons::icon("audio-x-generic-symbolic", 14))
         .push(text::body("Media Player").size(13).font(cosmic::font::semibold()));
-    let drag = widget::mouse_area(container(name).width(Length::Fill).height(Length::Fill).align_y(Alignment::Center))
-        .on_press(Message::WindowDrag)
-        .on_double_click(Message::WindowMaximise);
+    let mut drag = widget::mouse_area(container(name).width(Length::Fill).height(Length::Fill).align_y(Alignment::Center)).on_press(Message::WindowDrag);
+    if !mini {
+        drag = drag.on_double_click(Message::WindowMaximise);
+    }
     // The window glyphs come from the player's own icon set, so they line up
     // and look the same whatever icon theme is installed (white on the close
     // button's red, since they take the text colour).
@@ -2937,12 +2949,14 @@ fn titlebar<'a>() -> Element<'a, Message> {
             .on_press(msg)
             .class(class)
     };
-    let controls = row::with_capacity(4)
+    let mut controls = row::with_capacity(4)
         .spacing(2)
-        .push(win("lapin-window-mini", "Mini player", Message::Do(Action::ToggleMini), palette::flat()))
-        .push(win("lapin-window-minimise", "Minimise the window", Message::WindowMinimise, palette::flat()))
-        .push(win("lapin-window-maximise", "Maximise the window", Message::WindowMaximise, palette::flat()))
-        .push(win("lapin-window-close", "Close the window", Message::WindowClose, palette::close_button()));
+        .push(win("lapin-window-mini", if mini { "Full player" } else { "Mini player" }, Message::Do(Action::ToggleMini), palette::flat()))
+        .push(win("lapin-window-minimise", "Minimise the window", Message::WindowMinimise, palette::flat()));
+    if !mini {
+        controls = controls.push(win("lapin-window-maximise", "Maximise the window", Message::WindowMaximise, palette::flat()));
+    }
+    let controls = controls.push(win("lapin-window-close", "Close the window", Message::WindowClose, palette::close_button()));
     let bar = container(row::with_capacity(2).spacing(8).padding([0, 6]).align_y(Alignment::Center).push(drag).push(controls))
         .width(Length::Fill)
         .height(Length::Fixed(40.0))
@@ -3040,6 +3054,17 @@ mod tests {
 
     fn app(start: Vec<String>) -> App {
         <App as cosmic::Application>::init(Core::default(), start).0
+    }
+
+    #[test]
+    fn mini_player_cannot_be_maximised_and_builds() {
+        let mut app = app(Vec::new());
+        app.mini = true;
+        app.window_width = MINI_SIZE.width;
+        app.vol_open = true;
+        let _ = cosmic::Application::view(&app);
+        assert!(app.do_action(Action::Maximise).units() == 0);
+        assert!(app.handle(Message::WindowMaximise).units() == 0);
     }
 
     #[test]
