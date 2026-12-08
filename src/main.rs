@@ -24,6 +24,7 @@ mod prefs;
 mod radio;
 mod radio_page;
 mod settings;
+mod sizer;
 mod tags;
 mod video;
 
@@ -124,6 +125,8 @@ fn float_right(panel: Element<'_, Message>) -> widget::Container<'_, Message, co
 
 /// The mini player's window: the title bar, the music bar and the way back.
 const MINI_SIZE: Size = Size::new(760.0, 260.0);
+/// The full player's window when it opens or comes back from the mini player.
+const FULL_SIZE: Size = Size::new(1100.0, 720.0);
 /// The smallest the full player's window can be made.
 const FULL_LEAST: Size = Size::new(720.0, 420.0);
 
@@ -416,6 +419,12 @@ enum Message {
     AreaSize(Size),
     /// The window was resized. Narrow windows fold the volume slider away.
     WindowResized(Size),
+    /// `sizer` asked for the size `ToggleMini` wants.
+    WindowSized,
+    /// Wakes the window so `sizer` sees the next update.
+    Nudge,
+    /// Gives up waiting for the window to reach the size of switch number `n`.
+    ReleaseLimits(u32),
     /// Shows or hides the volume slider of a narrow window.
     ToggleVolumePop,
     /// The pointer moved over the picture.
@@ -495,6 +504,12 @@ struct App {
     /// The remembered output, waiting for mpv to list it.
     pending_device: Option<String>,
     mini: bool,
+    /// Window size waiting for the view's `sizer` to ask for it.
+    pending_size: Option<Size>,
+    /// Size the window's minimum and maximum are fixed to until it gets there.
+    held_size: Option<Size>,
+    /// Counts mini player switches, so a late `ReleaseLimits` is ignored.
+    size_switch: u32,
     shuffle: bool,
     /// The song handed to the engine ahead of time for a gapless step: its place
     /// in the queue and its file.
@@ -1248,11 +1263,13 @@ impl App {
             Action::ToggleMini => {
                 self.mini = !self.mini;
                 if let Some(id) = self.core.main_window_id() {
-                    // a maximised window ignores a new size, and the full player's
-                    // smallest size is taller than the mini player
-                    let (size, least) = if self.mini { (MINI_SIZE, MINI_SIZE) } else { (Size::new(1100.0, 720.0), FULL_LEAST) };
-                    let limit = cosmic::iced::window::set_min_size(id, Some(least)).chain(cosmic::iced::window::resize(id, size));
-                    return if self.mini { cosmic::iced::window::maximize(id, false).chain(limit) } else { limit };
+                    // The view's `sizer` asks for the size and holds the window's
+                    // limits to it (see sizer.rs and `WindowSized`). A maximised
+                    // window ignores a new size.
+                    self.pending_size = Some(if self.mini { MINI_SIZE } else { FULL_SIZE });
+                    self.size_switch = self.size_switch.wrapping_add(1);
+                    let nudge = Task::done(cosmic::Action::App(Message::Nudge));
+                    return if self.mini { cosmic::iced::window::maximize(id, false).chain(nudge) } else { nudge };
                 }
             }
             Action::Show(s) => self.show_section(s),
@@ -2374,7 +2391,32 @@ impl App {
                 }
             }
             Message::Volume(v) => self.set_volume(f64::from(v)),
-            Message::WindowResized(size) => self.window_width = size.width,
+            Message::WindowResized(size) => {
+                self.window_width = size.width;
+                let reached = self.held_size.is_some_and(|h| (h.width - size.width).abs() < 1.0 && (h.height - size.height).abs() < 1.0);
+                if reached {
+                    return self.release_limits();
+                }
+            }
+            Message::WindowSized => {
+                // libcosmic fixed the minimum and maximum to the size it asked
+                // for. They stay until the window gets there: a desktop that
+                // flags floating windows as tiled ignores the app's own resize
+                // and only moves the window into its limits. Wait a short while
+                // at most, so the window can still be resized by hand.
+                self.held_size = self.pending_size.take();
+                let n = self.size_switch;
+                return Task::future(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    cosmic::Action::App(Message::ReleaseLimits(n))
+                });
+            }
+            Message::ReleaseLimits(n) => {
+                if n == self.size_switch && self.held_size.is_some() {
+                    return self.release_limits();
+                }
+            }
+            Message::Nudge => {}
             Message::ToggleVolumePop => self.vol_open = !self.vol_open,
             Message::Scanned(id, t, skipped) => {
                 if id != self.scan_id {
@@ -2553,6 +2595,9 @@ impl cosmic::Application for App {
             show_devices: false,
             pending_device: None,
             mini: false,
+            pending_size: None,
+            held_size: None,
+            size_switch: 0,
             shuffle: false,
             preloaded: None,
             adopting: false,
@@ -2728,6 +2773,25 @@ impl cosmic::Application for App {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        // the sizer is always there, so the page's widget state is kept
+        cosmic::iced::widget::stack![self.window_page(), sizer::sizer(self.pending_size, Message::WindowSized)]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+}
+
+impl App {
+    /// Puts back the usual minimum size and no maximum.
+    fn release_limits(&mut self) -> Task<Message> {
+        self.held_size = None;
+        let Some(id) = self.core.main_window_id() else { return Task::none() };
+        let least = if self.mini { MINI_SIZE } else { FULL_LEAST };
+        cosmic::iced::window::set_min_size(id, Some(least)).chain(cosmic::iced::window::set_max_size(id, None))
+    }
+
+    /// Everything the window shows.
+    fn window_page(&self) -> Element<'_, Message> {
         if self.fullscreen && self.video_on {
             let mut page = column::with_capacity(2);
             if let Some(msg) = &self.notice {
@@ -2933,7 +2997,7 @@ fn main() -> cosmic::iced::Result {
         .init();
     let start: Vec<String> = std::env::args().skip(1).map(|a| open_target(&a)).collect();
     cosmic::app::run::<App>(
-        Settings::default().size(Size::new(1100.0, 720.0)).size_limits(cosmic::iced::Limits::NONE.min_width(FULL_LEAST.width).min_height(FULL_LEAST.height)),
+        Settings::default().size(FULL_SIZE).size_limits(cosmic::iced::Limits::NONE.min_width(FULL_LEAST.width).min_height(FULL_LEAST.height)),
         start,
     )
 }

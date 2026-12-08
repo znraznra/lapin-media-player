@@ -36,5 +36,6 @@ The window follows the system light or dark theme. Buttons, text and the selecti
 - Favourite Songs: a star on every song row and on the transport card. The list is kept in `~/.config/dev.lapinux.MediaPlayer/favourites.json`.
 - Output device: the speaker button (or View, Output device) lists the outputs mpv finds (`audio-device-list`) and switches with `audio-device`. The choice is saved in `output-device` in the player's own folder and applied when mpv starts. It never touches the desktop's sound settings.
 - Mini player: View, Mini player shrinks the window to the transport bar with a "Full player" button to come back. If a typed path is needed (a file dialog cannot open), the full player comes back to show the prompt.
+- Resizing for the mini player: COSMIC flags floating windows as tiled when it clips their corners, and the toolkit then drops the app's own resize. So `src/sizer.rs` asks for the size from inside the view (libcosmic's `request_logical_window_size`, which also fixes the window's minimum and maximum to it), and the player keeps those limits until the window reaches the size, or 2 seconds at most, then sets the usual ones again. Lapin UX's compositor (`lapin-ux-comp` 0013, znraznra/lapin-ux#262) moves a floating window into its new limits; elsewhere the plain resize still works.
 
 
