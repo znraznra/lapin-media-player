@@ -1337,7 +1337,7 @@ impl App {
         Task::none()
     }
 
-    /// The lines shown under the transport bar.
+    /// The notices and errors shown in the status bar, most important first.
     fn messages(&self) -> impl Iterator<Item = &String> {
         self.problem.as_ref().or(self.notice.as_ref()).into_iter().chain(self.fallback.as_ref()).chain(self.history_problem.as_ref())
     }
@@ -2751,7 +2751,12 @@ impl cosmic::Application for App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let before: Vec<String> = self.messages().cloned().collect();
         let mut task = self.handle(message);
+        // a new notice or error sounds a cue; the text itself waits in the status bar
+        if has_new_message(&before, self.messages()) {
+            lapin_ux_core::sound::play(MESSAGE_SOUND);
+        }
         // a dropped station is tried again after a pause
         if let Some(wait) = self.reconnect_timer() {
             task = Task::batch([task, wait]);
@@ -2815,10 +2820,8 @@ impl App {
         }
         if self.mini {
             // the title bar's box button goes back to the full player
-            let mut page = column::with_capacity(3).push(self.transport());
-            for msg in self.messages() {
-                page = page.push(container(text::body(msg.clone())).padding([4, 16]));
-            }
+            // no room for messages here: the cue sounds, and the full player's status bar shows them
+            let page = column::with_capacity(1).push(self.transport());
             return container(lapin_ux_ui::a11y::group("Mini player", column::with_capacity(2).push(titlebar(true)).push(page))).class(palette::background()).width(Length::Fill).height(Length::Fill).into();
         }
         let body = match self.pages.last() {
@@ -2836,10 +2839,7 @@ impl App {
         if self.show_devices {
             main = main.push(palette::vline()).push(container(self.device_panel()).height(Length::Fill).class(palette::panel()));
         }
-        let mut page = column::with_capacity(9).push(self.transport());
-        for msg in self.messages() {
-            page = page.push(container(text::body(msg.clone())).padding([4, 16]));
-        }
+        let mut page = column::with_capacity(8).push(self.transport());
         if let Some((kind, value)) = &self.ask {
             let ask = row::with_capacity(3)
                 .spacing(8)
@@ -2913,14 +2913,35 @@ fn about_dialog<'a>() -> Element<'a, Message> {
     scrim.into()
 }
 
-/// The line along the bottom: what is playing, or that the player is ready.
+/// The line along the bottom: the latest notice or error, or else what is
+/// playing (or that the player is ready). While a message shows, what is
+/// playing moves to the right end.
 fn status_bar(app: &App) -> Element<'_, Message> {
     let what = if app.playing.is_some() || app.station.is_some() {
         format!("{}: {}", if app.now.paused { "Paused" } else { "Playing" }, app.now.title)
     } else {
         "Ready".to_owned()
     };
-    container(palette::caption(what).wrapping(cosmic::iced::widget::text::Wrapping::None)).padding([4, 12]).width(Length::Fill).class(palette::panel()).into()
+    let messages: Vec<&str> = app.messages().map(String::as_str).collect();
+    let line: Element<'_, Message> = if messages.is_empty() {
+        palette::caption(what).wrapping(cosmic::iced::widget::text::Wrapping::None).into()
+    } else {
+        // a message can be long, so it wraps rather than being cut off
+        row::with_capacity(2)
+            .spacing(12)
+            .push(palette::caption(messages.join("  ·  ")).wrapping(cosmic::iced::widget::text::Wrapping::WordOrGlyph).width(Length::Fill))
+            .push(palette::caption(what).wrapping(cosmic::iced::widget::text::Wrapping::None))
+            .into()
+    };
+    container(line).padding([4, 12]).width(Length::Fill).class(palette::panel()).into()
+}
+
+/// The sound event (freedesktop name) for a new notice or error.
+const MESSAGE_SOUND: &str = "dialog-warning";
+
+/// Whether a message is up now that was not up before.
+fn has_new_message<'a>(before: &[String], mut now: impl Iterator<Item = &'a String>) -> bool {
+    now.any(|m| !before.contains(m))
 }
 
 /// The window's own title bar: the title, dragged to move the window, and the
@@ -3019,6 +3040,16 @@ fn main() -> cosmic::iced::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_message_that_was_not_up_before_sounds_the_cue() {
+        let old = vec!["The settings could not be saved.".to_string()];
+        let new = "That folder is already in the library.".to_string();
+        assert!(!has_new_message(&old, old.iter()));
+        assert!(!has_new_message(&old, std::iter::empty()));
+        assert!(has_new_message(&old, [&old[0], &new].into_iter()));
+        assert!(has_new_message(&[], std::iter::once(&new)));
+    }
 
     #[test]
     fn videos_wait_for_the_video_engine_and_fall_back_only_when_it_failed() {

@@ -19,6 +19,10 @@ A right click on the video picture opens a second menu at the pointer with playb
 
 Show in Explorer asks the file manager (`org.freedesktop.FileManager1`) to select the file, and opens the folder with `xdg-open` when none answers.
 
+## Notices and errors
+
+Notices and errors are shown at the left of the status bar along the bottom of the window, never under the transport bar. While one is up, "Playing: …" moves to the right end of the status bar, and a long message wraps onto more lines. Each new message plays the `dialog-warning` sound from the Lapin UX sound scheme (`lapin_ux_core::sound`), so no sound plays when the scheme is set to none or that event is silenced. The mini player has no status bar, so there only the sound plays, and the message is waiting in the full player. In full screen video a notice still shows over the picture.
+
 
 ## Properties, statistics and tags
 
