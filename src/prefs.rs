@@ -599,16 +599,12 @@ impl App {
         let mut out = vec![heading("Sound output")];
         if self.devices.is_empty() {
             out.push(note("No sound outputs found"));
-        }
-        for (name, desc) in &self.devices {
-            out.push(
-                button::custom(text::body(desc.as_str()))
-                    .width(Length::Fill)
-                    .padding([6, 12])
-                    .class(crate::palette::nav(*name == self.device))
-                    .on_press(Message::SetDevice(name.clone()))
-                    .into(),
-            );
+        } else {
+            let labels: Vec<String> = self.devices.iter().map(|(_, desc)| desc.clone()).collect();
+            let names: Vec<String> = self.devices.iter().map(|(name, _)| name.clone()).collect();
+            let at = names.iter().position(|n| *n == self.device);
+            let list = widget::dropdown(labels, at, move |i| Message::SetDevice(names[i].clone())).width(Length::Fill);
+            out.push(setting(lapin_ux_ui::a11y::group("Sound output", list)));
         }
         out.push(choice("Speakers", settings::CHANNELS[settings::index_of(&settings::CHANNELS, &s.channels)].0, Choice::Channels));
         out.push(toggle("Make quiet and loud parts more even", s.normalise, Message::Pref(Msg::Flip(Flag::Normalise))));

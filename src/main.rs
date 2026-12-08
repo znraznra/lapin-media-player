@@ -122,6 +122,11 @@ fn float_right(panel: Element<'_, Message>) -> widget::Container<'_, Message, co
     container(panel).width(Length::Fill).align_x(Alignment::End).padding([0, 8])
 }
 
+/// The mini player's window: the title bar, the music bar and the way back.
+const MINI_SIZE: Size = Size::new(760.0, 260.0);
+/// The smallest the full player's window can be made.
+const FULL_LEAST: Size = Size::new(720.0, 420.0);
+
 /// Below this window width the transport bar folds its volume slider into a
 /// speaker button, as the prototype does at 900 px.
 const NARROW_WIDTH: f32 = 900.0;
@@ -1243,8 +1248,11 @@ impl App {
             Action::ToggleMini => {
                 self.mini = !self.mini;
                 if let Some(id) = self.core.main_window_id() {
-                    let size = if self.mini { Size::new(760.0, 150.0) } else { Size::new(1100.0, 720.0) };
-                    return cosmic::iced::window::resize(id, size);
+                    // a maximised window ignores a new size, and the full player's
+                    // smallest size is taller than the mini player
+                    let (size, least) = if self.mini { (MINI_SIZE, MINI_SIZE) } else { (Size::new(1100.0, 720.0), FULL_LEAST) };
+                    let limit = cosmic::iced::window::set_min_size(id, Some(least)).chain(cosmic::iced::window::resize(id, size));
+                    return if self.mini { cosmic::iced::window::maximize(id, false).chain(limit) } else { limit };
                 }
             }
             Action::Show(s) => self.show_section(s),
@@ -2160,7 +2168,7 @@ impl App {
             Message::ToggleFullscreen => return self.set_fullscreen(!self.fullscreen),
             Message::LeaveFullscreen => {
                 // Escape closes an open menu before it leaves full screen
-                if !self.cancel_capture() && !self.close_menu_step() && self.panel.take().is_none() {
+                if !self.cancel_capture() && !self.close_menu_step() && !std::mem::take(&mut self.about) && self.panel.take().is_none() {
                     return self.set_fullscreen(false);
                 }
             }
@@ -2667,7 +2675,7 @@ impl cosmic::Application for App {
             cosmic::iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
         ];
         // Escape also closes menus and panels when no video is shown
-        if (self.menu.is_some() || self.panel.is_some() || self.prefs.capturing.is_some()) && !self.video_on {
+        if (self.menu.is_some() || self.panel.is_some() || self.prefs.capturing.is_some() || self.about) && !self.video_on {
             subs.push(cosmic::iced::event::listen_with(key_message));
         }
         if self.video_on {
@@ -2775,9 +2783,6 @@ impl cosmic::Application for App {
         if let Some(bar) = self.selection_bar() {
             page = page.push(bar);
         }
-        if self.about {
-            page = page.push(container(text::caption("Lapin Media Player. Plays through mpv (GPL-2.0-or-later) and FFmpeg. Everything stays on this computer.")).padding([4, 16]));
-        }
         if let Some(panel) = self.info_panel() {
             page = page.push(panel);
         }
@@ -2791,8 +2796,47 @@ impl cosmic::Application for App {
         // an open menu is drawn over everything under the bar
         let below = self.with_bar_menu(page.into());
         let page = column::with_capacity(3).push(titlebar()).push(self.menu_bar()).push(below);
+        let mut page = cosmic::iced::widget::stack![page].width(Length::Fill).height(Length::Fill);
+        if self.about {
+            page = page.push(about_dialog());
+        }
         container(lapin_ux_ui::a11y::group("Media Player", page)).class(palette::background()).width(Length::Fill).height(Length::Fill).into()
     }
+}
+
+/// Help > About: who made the player and what it is built on, over a dimmed window.
+fn about_dialog<'a>() -> Element<'a, Message> {
+    let close = Message::Do(Action::About);
+    let head = row::with_capacity(2)
+        .align_y(Alignment::Center)
+        .push(widget::text::title4("About Lapin Media Player").width(Length::Fill))
+        .push(button::icon(crate::icons::get("lapin-window-close")).name("Close").on_press(close.clone()).class(palette::flat()));
+    let tile = container(lapin_ux_ui::a11y::hidden(crate::icons::cover("audio-x-generic-symbolic", 40))).center(Length::Fixed(84.0)).class(palette::cover("Lapin Media Player", 18.0));
+    let small = |s: &'static str| text::caption(s).width(Length::Fill);
+    let notes = column::with_capacity(3)
+        .spacing(8)
+        .push(small("Plays through mpv (GPL-2.0-or-later) and FFmpeg. Their licence files ship with this package."))
+        .push(small("Lapin Media Player is not affiliated with or endorsed by Microsoft. It uses no Microsoft logos, artwork or proprietary fonts."))
+        .push(small("Nothing leaves this computer until you ask for it, such as when you search for radio stations."));
+    let body = column::with_capacity(5)
+        .spacing(8)
+        .align_x(Alignment::Center)
+        .push(tile)
+        .push(palette::h2("Lapin Media Player"))
+        .push(text::caption(concat!("Version ", env!("CARGO_PKG_VERSION"))))
+        .push(container(text::body("The media player for Lapin UX: music, videos and internet radio.")).padding([8, 0]))
+        .push(container(notes).padding(16).width(Length::Fill).class(palette::note()));
+    let card = column::with_capacity(5)
+        .push(container(head).padding([16, 16, 16, 24]))
+        .push(palette::line())
+        .push(container(body).padding([24, 32]))
+        .push(palette::line())
+        .push(container(palette::primary("Close").on_press(close.clone())).center_x(Length::Fill).padding(16));
+    let card = container(lapin_ux_ui::a11y::group("About Lapin Media Player", card)).width(Length::Fixed(440.0)).class(palette::menu(12.0));
+    // a click on the dim layer closes the dialog; the card itself takes clicks
+    let card = cosmic::widget::mouse_area(card).on_press(Message::Activity);
+    let scrim = cosmic::widget::mouse_area(container(card).center(Length::Fill).padding(16).class(palette::scrim())).on_press(close);
+    scrim.into()
 }
 
 /// The line along the bottom: what is playing, or that the player is ready.
@@ -2889,7 +2933,7 @@ fn main() -> cosmic::iced::Result {
         .init();
     let start: Vec<String> = std::env::args().skip(1).map(|a| open_target(&a)).collect();
     cosmic::app::run::<App>(
-        Settings::default().size(Size::new(1100.0, 720.0)).size_limits(cosmic::iced::Limits::NONE.min_width(720.0).min_height(420.0)),
+        Settings::default().size(Size::new(1100.0, 720.0)).size_limits(cosmic::iced::Limits::NONE.min_width(FULL_LEAST.width).min_height(FULL_LEAST.height)),
         start,
     )
 }

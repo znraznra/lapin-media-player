@@ -104,6 +104,16 @@ pub fn menu(radius: f32) -> theme::Container<'static> {
     })
 }
 
+/// The dimmed layer behind a dialog.
+pub fn scrim() -> theme::Container<'static> {
+    theme::Container::custom(|_| fill(Color::from_rgba(0.0, 0.0, 0.0, 0.35), 0.0))
+}
+
+/// A soft box of small print inside a dialog.
+pub fn note() -> theme::Container<'static> {
+    theme::Container::custom(|_| fill(current().panel, 8.0))
+}
+
 /// A one-pixel separator line, across or down.
 pub fn line<'a, M: 'a>() -> cosmic::Element<'a, M> {
     rule(cosmic::iced::Length::Fill, cosmic::iced::Length::Fixed(1.0))
