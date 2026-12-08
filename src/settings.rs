@@ -47,6 +47,41 @@ pub fn eq_gain(value: f32) -> i8 {
     (value.round() as i8).clamp(-EQ_LIMIT, EQ_LIMIT)
 }
 
+/// Ready-made equaliser settings: name and gain per band, in `EQ_BANDS` order.
+/// Every gain is a whole step of `EQ_STEP` so the sliders land on it.
+pub const EQ_PRESETS: [(&str, [i8; 10]); 12] = [
+    ("Flat", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ("More bass", [6, 6, 4, 2, 0, 0, 0, 0, 0, 0]),
+    ("More treble", [0, 0, 0, 0, 0, 0, 2, 4, 6, 6]),
+    ("Vocal", [-2, -2, -2, 0, 2, 4, 4, 2, 0, -2]),
+    ("Spoken word", [-4, -2, 0, 2, 4, 4, 4, 2, 0, -2]),
+    ("Rock", [4, 4, 2, 0, -2, -2, 0, 2, 4, 4]),
+    ("Pop", [-2, 0, 2, 4, 4, 2, 0, -2, -2, -2]),
+    ("Jazz", [4, 2, 2, 2, -2, -2, 0, 2, 4, 4]),
+    ("Classical", [0, 0, 0, 0, 0, 0, -4, -4, -4, -6]),
+    ("Electronic", [6, 4, 2, 0, -2, 2, 0, 2, 4, 6]),
+    ("Hip-hop", [6, 6, 2, 4, -2, -2, 2, -2, 2, 4]),
+    ("Acoustic", [4, 4, 4, 2, 2, 2, 4, 4, 4, 2]),
+];
+
+/// The preset whose gains these are, if any.
+pub fn eq_preset(gains: &[i8; 10]) -> Option<usize> {
+    EQ_PRESETS.iter().position(|(_, p)| p == gains)
+}
+
+/// The strongest the virtualizer goes, in percent, and one step of it.
+pub const VIRTUALIZER_LIMIT: u8 = 100;
+pub const VIRTUALIZER_STEP: u8 = 10;
+/// The most the bass booster raises the low end, in decibels, and one step of it.
+pub const BASS_LIMIT: u8 = 12;
+pub const BASS_STEP: u8 = 2;
+
+/// Loudness evening with a short window (about a second), so the sound is at
+/// full level right after a start, a seek or a station change. The filter's
+/// defaults look 15 seconds ahead and behind, which left the sound almost
+/// silent for that long each time.
+const EVEN_OUT: &str = "dynaudnorm=f=100:g=9:p=0.9";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -80,6 +115,10 @@ pub struct Settings {
     pub equaliser: bool,
     /// The equaliser's gain per band in decibels, in `EQ_BANDS` order.
     pub eq_gains: [i8; 10],
+    /// How much wider the sound is made, in percent; 0 is off.
+    pub virtualizer: u8,
+    /// How much the low end is raised, in decibels; 0 is off.
+    pub bass_boost: u8,
     /// Play one song into the next without a gap when the next is a file on
     /// this computer.
     pub gapless: bool,
@@ -132,6 +171,8 @@ impl Default for Settings {
             normalise: false,
             equaliser: false,
             eq_gains: [0; 10],
+            virtualizer: 0,
+            bass_boost: 0,
             gapless: true,
             aspect: video::ASPECTS[0].0.to_string(),
             colours: [0; 5],
@@ -234,20 +275,38 @@ impl Settings {
         self.colours.map(|c| c.clamp(-100, 100))
     }
 
-    /// The sound filter chain for the engine: loudness evening and the
-    /// equaliser, empty when neither is on.
+    /// The sound filter chain for the engine: loudness evening, the
+    /// equaliser, the bass booster and the virtualizer, empty when none is on.
+    /// Anything that raises the sound ends in a limiter so it cannot clip.
     pub fn audio_filter(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
+        let mut raised = false;
         if self.normalise {
-            parts.push("dynaudnorm".into());
+            parts.push(EVEN_OUT.into());
         }
         if self.equaliser {
             for (&(hz, _), gain) in EQ_BANDS.iter().zip(self.eq_gains) {
                 let gain = gain.clamp(-EQ_LIMIT, EQ_LIMIT);
                 if gain != 0 {
                     parts.push(format!("equalizer=f={hz}:t=o:w=1:g={gain}"));
+                    raised |= gain > 0;
                 }
             }
+        }
+        let bass = self.bass_boost.min(BASS_LIMIT);
+        if bass > 0 {
+            parts.push(format!("bass=g={bass}:f=100:w=0.6"));
+            raised = true;
+        }
+        let wide = self.virtualizer.min(VIRTUALIZER_LIMIT);
+        if wide > 0 {
+            let s = f32::from(wide) / 100.0;
+            parts.push(format!("extrastereo=m={:.2}:c=false", 1.0 + 1.5 * s));
+            parts.push(format!("stereowiden=delay=18:feedback={:.2}:crossfeed={:.2}:drymix={:.2}", 0.25 * s, 0.3 * s, 1.0 - 0.15 * s));
+            raised = true;
+        }
+        if raised {
+            parts.push("alimiter=limit=0.95:level=false".into());
         }
         if parts.is_empty() { String::new() } else { format!("lavfi=[{}]", parts.join(",")) }
     }
@@ -322,12 +381,43 @@ mod tests {
         s.eq_gains[0] = 4;
         assert_eq!(s.audio_filter(), "", "bands do nothing while the equaliser is off");
         s.equaliser = true;
-        assert_eq!(s.audio_filter(), "lavfi=[equalizer=f=32:t=o:w=1:g=4]");
+        assert_eq!(s.audio_filter(), "lavfi=[equalizer=f=32:t=o:w=1:g=4,alimiter=limit=0.95:level=false]");
         s.normalise = true;
         s.eq_gains[9] = -100;
-        assert_eq!(s.audio_filter(), "lavfi=[dynaudnorm,equalizer=f=32:t=o:w=1:g=4,equalizer=f=16000:t=o:w=1:g=-12]");
+        assert_eq!(s.audio_filter(), "lavfi=[dynaudnorm=f=100:g=9:p=0.9,equalizer=f=32:t=o:w=1:g=4,equalizer=f=16000:t=o:w=1:g=-12,alimiter=limit=0.95:level=false]");
         s.equaliser = false;
-        assert_eq!(s.audio_filter(), "lavfi=[dynaudnorm]");
+        assert_eq!(s.audio_filter(), "lavfi=[dynaudnorm=f=100:g=9:p=0.9]");
+        s.normalise = false;
+        s.equaliser = true;
+        s.eq_gains = [-2; 10];
+        assert!(!s.audio_filter().contains("alimiter"), "cutting only needs no limiter");
+    }
+
+    #[test]
+    fn effects_join_the_chain_and_end_in_the_limiter() {
+        let mut s = Settings::default();
+        s.bass_boost = 6;
+        assert_eq!(s.audio_filter(), "lavfi=[bass=g=6:f=100:w=0.6,alimiter=limit=0.95:level=false]");
+        s.bass_boost = 200;
+        assert!(s.audio_filter().contains("bass=g=12:"), "bass boost stops at its limit");
+        s.bass_boost = 0;
+        s.virtualizer = 100;
+        assert_eq!(
+            s.audio_filter(),
+            "lavfi=[extrastereo=m=2.50:c=false,stereowiden=delay=18:feedback=0.25:crossfeed=0.30:drymix=0.85,alimiter=limit=0.95:level=false]"
+        );
+        s.virtualizer = 0;
+        assert_eq!(s.audio_filter(), "");
+    }
+
+    #[test]
+    fn presets_are_found_by_their_gains() {
+        assert_eq!(eq_preset(&[0; 10]), Some(0));
+        assert_eq!(eq_preset(&EQ_PRESETS[3].1), Some(3));
+        assert_eq!(eq_preset(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]), None);
+        for (name, gains) in EQ_PRESETS {
+            assert!(gains.iter().all(|g| g.unsigned_abs() as i8 <= EQ_LIMIT && g % EQ_STEP == 0), "{name}");
+        }
     }
 
     #[test]
@@ -398,7 +488,7 @@ mod tests {
         let o = s.engine_options("Selawik");
         assert_eq!(option(&o, "replaygain"), Some("album"));
         assert_eq!(option(&o, "audio-channels"), Some("5.1"));
-        assert_eq!(option(&o, "af"), Some("lavfi=[dynaudnorm]"));
+        assert_eq!(option(&o, "af"), Some("lavfi=[dynaudnorm=f=100:g=9:p=0.9]"));
         assert_eq!(option(&o, "deinterlace"), Some("yes"));
         assert_eq!(option(&o, "sub-font"), Some("sans-serif"));
         assert_eq!(option(&o, "sub-auto"), Some("no"));
