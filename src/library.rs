@@ -211,6 +211,9 @@ pub struct Station {
     pub logo: String,
     #[serde(default)]
     pub genre: String,
+    /// Where the station broadcasts from, as the directory names it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub country: String,
     #[serde(default)]
     pub favourite: bool,
     /// The radio-browser.info id, for a station added from that directory.

@@ -1037,16 +1037,21 @@ impl App {
             // kept by `handle`, which knows which engine sent it
             E::Stat(..) => {}
             E::Title(t) => {
-                if !t.is_empty() && (self.now.title.is_empty() || self.on_radio()) {
+                // a station keeps its saved name; what it sends is often a file name
+                if !t.is_empty() && self.now.title.is_empty() {
                     self.now.title = t;
                 }
             }
             E::Artist(a) => {
-                if !a.is_empty() || !self.on_radio() {
-                    self.now.artist = if a.is_empty() { self.now.artist.clone() } else { a };
+                if !a.is_empty() && !self.on_radio() {
+                    self.now.artist = a;
                 }
             }
-            E::Album(a) => self.now.album = a,
+            E::Album(a) => {
+                if !self.on_radio() {
+                    self.now.album = a;
+                }
+            }
             E::StreamTitle(t) => self.now.stream_title = t,
             E::HasVideo(v) => {
                 if v && !self.now.has_video {
@@ -1717,18 +1722,15 @@ impl App {
                 Message::Repeat,
             ).class(palette::disc(self.repeat != Repeat::Off)));
 
-        let title = if self.playing.is_some() || self.station.is_some() { self.now.title.as_str() } else { "Nothing playing" };
-        let sub = if !self.now.stream_title.is_empty() {
-            self.now.stream_title.clone()
-        } else {
-            [self.now.artist.as_str(), self.now.album.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ")
-        };
+        let shown = self.shown();
+        let title = if self.playing.is_some() || self.station.is_some() { shown.title.clone() } else { "Nothing playing".to_string() };
+        let sub = shown.sub.clone();
         let shown = self.drag.map(f64::from).unwrap_or(if self.now.dur > 0.0 { self.now.pos / self.now.dur } else { 0.0 });
         let live = self.on_radio() && self.now.dur <= 0.0;
         use cosmic::iced::widget::text::Wrapping;
         let mut centre = column::with_capacity(3)
             .spacing(2)
-            .push(marquee(0, palette::strong(title).wrapping(Wrapping::None)))
+            .push(marquee(0, palette::strong(title.clone()).wrapping(Wrapping::None)))
             .push(marquee(1, palette::caption(sub).wrapping(Wrapping::None)));
         if !live {
             let seek = slider(0.0..=1.0f32, shown as f32, Message::SeekDrag)
@@ -1758,7 +1760,7 @@ impl App {
                 .height(Length::Fixed(40.0))
                 .align_x(Alignment::Center)
                 .align_y(Alignment::Center)
-                .class(palette::cover(title, 6.0))
+                .class(palette::cover(&title, 6.0))
                 .into(),
         };
         card = card.push(art);
@@ -1877,7 +1879,7 @@ impl App {
         let frame = self.frame.clone();
         let show_bar = video::bar_visible(self.now.paused, self.last_activity.elapsed());
         let paused = self.now.paused;
-        let title = if self.playing.is_some() || self.station.is_some() { self.now.title.clone() } else { "Nothing playing".to_string() };
+        let title = if self.playing.is_some() || self.station.is_some() { self.shown().title } else { "Nothing playing".to_string() };
         let shown = self.drag.map(f64::from).unwrap_or(if self.now.dur > 0.0 { self.now.pos / self.now.dur } else { 0.0 });
         let live = self.on_radio() && self.now.dur <= 0.0;
         let fullscreen = self.fullscreen;
@@ -2091,12 +2093,13 @@ impl App {
     /// What the desktop's media controls should show.
     fn mpris_state(&self) -> mpris::State {
         let has_media = self.active().is_some() && self.playing.is_some();
+        let shown = self.shown();
         mpris::State {
             has_media,
             playing: has_media && !self.now.paused,
-            title: if self.now.stream_title.is_empty() { self.now.title.clone() } else { self.now.stream_title.clone() },
-            artist: self.now.artist.clone(),
-            album: self.now.album.clone(),
+            title: shown.title,
+            artist: shown.artist,
+            album: shown.album,
             dur: self.now.dur,
             pos: self.now.pos,
             volume: if self.muted { 0.0 } else { self.volume },
@@ -2918,7 +2921,7 @@ fn about_dialog<'a>() -> Element<'a, Message> {
 /// playing moves to the right end.
 fn status_bar(app: &App) -> Element<'_, Message> {
     let what = if app.playing.is_some() || app.station.is_some() {
-        format!("{}: {}", if app.now.paused { "Paused" } else { "Playing" }, app.now.title)
+        format!("{}: {}", if app.now.paused { "Paused" } else { "Playing" }, app.shown().title)
     } else {
         "Ready".to_owned()
     };
