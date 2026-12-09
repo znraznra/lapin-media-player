@@ -37,6 +37,8 @@ makedepends=(
     'ffnvcodec-headers' 'vulkan-headers'
 )
 options=('!lto' '!strip')
+# The file Settings > File types writes. Keep a changed copy on upgrade.
+backup=('usr/share/applications/lapinux-mimeapps.list')
 
 _src="$startdir/../.."
 _mpv=0.42.0

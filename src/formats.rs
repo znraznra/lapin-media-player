@@ -4,7 +4,7 @@
 //! the package ships for Lapin UX sessions. That file is in a system folder, so
 //! writing it asks for an administrator password (through `pkexec`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -140,17 +140,33 @@ pub fn file_text(chosen: &[String]) -> String {
     out
 }
 
-/// Writes the defaults file. When it already says this, nothing is asked for.
-/// Otherwise `pkexec` asks for an administrator password and `tee` writes the
-/// file. Errors are shown to the person as they are.
+/// The types a defaults file associates with this player. Comments, header and
+/// line order do not count, so two files that give the same defaults match.
+pub fn associations(text: &str) -> BTreeSet<String> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(_, desktop)| desktop.trim() == DESKTOP_ID)
+        .map(|(mime, _)| mime.trim().to_string())
+        .collect()
+}
+
+/// The script pkexec runs as the administrator. The new file is written beside
+/// the old one and only renamed over it when complete, so a failed write leaves
+/// the old defaults in place. Only the path, passed as `$1`, is ever used.
+const WRITE_SCRIPT: &str = r#"cat > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; exit 1; }"#;
+
+/// Writes the defaults file. When it already gives these defaults, nothing is
+/// asked for. Otherwise `pkexec` asks for an administrator password and the
+/// script above writes the file. Errors are shown to the person as they are.
 pub fn apply(chosen: &[String]) -> Result<(), String> {
-    let text = file_text(chosen);
-    if std::fs::read_to_string(SYSTEM_FILE).ok().as_deref() == Some(text.as_str()) {
+    let wanted: BTreeSet<String> = chosen.iter().filter(|t| is_media(t)).cloned().collect();
+    let current = std::fs::read_to_string(SYSTEM_FILE).map(|t| associations(&t)).unwrap_or_default();
+    if current == wanted {
         return Ok(());
     }
+    let text = file_text(chosen);
     let mut child = Command::new("pkexec")
-        .arg("/usr/bin/tee")
-        .arg(SYSTEM_FILE)
+        .args(["/bin/sh", "-c", WRITE_SCRIPT, "sh", SYSTEM_FILE])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -232,6 +248,16 @@ mod tests {
         assert!(text.contains("[Default Applications]\naudio/flac=dev.lapinux.MediaPlayer.desktop\nvideo/mp4=dev.lapinux.MediaPlayer.desktop\n"));
         assert!(!text.contains("text/plain"));
         assert!(!text.contains("Evil"));
+    }
+
+    #[test]
+    fn a_file_with_the_same_defaults_matches_whatever_its_order_and_header() {
+        let chosen = vec!["video/mp4".to_string(), "audio/flac".to_string()];
+        let reordered = "# another header\n[Default Applications]\nvideo/mp4=dev.lapinux.MediaPlayer.desktop\naudio/flac=dev.lapinux.MediaPlayer.desktop\naudio/ogg=other.desktop\n";
+        let wanted: BTreeSet<String> = chosen.iter().cloned().collect();
+        assert_eq!(associations(reordered), wanted);
+        assert_eq!(associations(&file_text(&chosen)), wanted);
+        assert!(!associations(reordered).contains("audio/ogg"));
     }
 
     #[test]

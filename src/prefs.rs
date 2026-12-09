@@ -117,6 +117,8 @@ pub(super) struct State {
     pub formats: Vec<crate::formats::Format>,
     /// What the last Apply did, or that it is waiting for the password.
     pub formats_status: Option<String>,
+    /// An Apply is waiting for the password or for the write to finish.
+    pub applying: bool,
 }
 
 impl State {
@@ -589,6 +591,11 @@ impl App {
             }
             Msg::Format(mime, on) => self.change_settings(|s| crate::formats::set(&mut s.file_types, &mime, on)),
             Msg::FormatsApply => {
+                // one write at a time, so two Applies cannot race for the file
+                if self.prefs.applying {
+                    return Task::none();
+                }
+                self.prefs.applying = true;
                 let chosen = self.settings.file_types.clone();
                 self.prefs.formats_status = Some("Asking for the administrator password…".into());
                 return Task::future(async move {
@@ -597,6 +604,7 @@ impl App {
                 });
             }
             Msg::FormatsApplied(result) => {
+                self.prefs.applying = false;
                 self.prefs.formats_status = Some(match result {
                     Ok(()) => "Saved. The file types you ticked open in Lapin Media Player in a Lapin UX session.".into(),
                     Err(why) => why,
@@ -792,9 +800,13 @@ impl App {
                 .push(crate::palette::plain("Select all").name("Select all file types").on_press(Message::Pref(Msg::FormatsAll(true))))
                 .push(crate::palette::plain("Select none").name("Select none file types").on_press(Message::Pref(Msg::FormatsAll(false))))
                 .push(
-                    container(crate::palette::primary("Apply").name("Apply the ticked file types as the defaults").on_press(Message::Pref(Msg::FormatsApply)))
-                        .width(Length::Fill)
-                        .align_x(Alignment::End),
+                    container(
+                        crate::palette::primary("Apply")
+                            .name("Apply the ticked file types as the defaults")
+                            .on_press_maybe((!self.prefs.applying).then_some(Message::Pref(Msg::FormatsApply))),
+                    )
+                    .width(Length::Fill)
+                    .align_x(Alignment::End),
                 ),
         ));
         if let Some(status) = &self.prefs.formats_status {
