@@ -1,25 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The audio and video file types the player opens by default. The choice is
 //! kept in the player's own settings, and Apply writes it to the defaults file
-//! the package ships for Lapin UX sessions. That file is in a system folder, so
+//! the package ships for every desktop. That file is in a system folder, so
 //! writing it asks for an administrator password (through `pkexec`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// The defaults file for Lapin UX sessions. The package installs it, and only
-/// this player writes it, through Apply.
-pub const SYSTEM_FILE: &str = "/usr/share/applications/lapinux-mimeapps.list";
+/// The defaults file every desktop reads (the shared `mimeapps.list` name).
+/// The package installs it, and only this player writes it, through Apply.
+pub const SYSTEM_FILE: &str = "/usr/share/applications/mimeapps.list";
 /// The desktop entry the defaults point at.
 const DESKTOP_ID: &str = "dev.lapinux.MediaPlayer.desktop";
 /// The shared MIME database, which lists every known type and its file endings.
 const SHARED_TYPES: &str = "/usr/share/mime/types";
 const SHARED_GLOBS: &str = "/usr/share/mime/globs2";
 /// The header written at the top of the defaults file.
-const HEADER: &str = "# Default apps inside a Lapin UX session only (the desktop-specific file\n\
-# for XDG_CURRENT_DESKTOP=LapinUX). Other desktops never read it, and the\n\
-# user's own ~/.config/mimeapps.list still wins over it.\n\
+const HEADER: &str = "# Default audio and video apps, shipped by lapin-media-player for every\n\
+# desktop. The user's own ~/.config/mimeapps.list still wins over it.\n\
 # Written by Lapin Media Player from Settings > File types.\n";
 
 /// What is chosen before the person changes anything: the same types the
