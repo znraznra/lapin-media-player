@@ -432,8 +432,9 @@ enum Message {
     Radio(radio_page::Msg),
     /// The size of the picture area.
     AreaSize(Size),
-    /// The window was resized. Narrow windows fold the volume slider away.
-    WindowResized(Size),
+    /// A window was resized. Narrow windows fold the volume slider away. Only
+    /// the player's own window counts, not the statistics window.
+    WindowResized(cosmic::iced::window::Id, Size),
     /// `sizer` asked for this size, the one `ToggleMini` wanted.
     WindowSized(Size),
     /// Wakes the window so `sizer` sees the next update.
@@ -527,6 +528,9 @@ struct App {
     /// Tags are being written.
     saving: bool,
     show_stats: bool,
+    /// The statistics window, open while the statistics are on and no video
+    /// picture is on screen to lay them over.
+    stats_window: Option<cosmic::iced::window::Id>,
     /// What each engine last reported for the statistics, by mpv property.
     stats_music: std::collections::BTreeMap<String, String>,
     stats_video: std::collections::BTreeMap<String, String>,
@@ -1526,6 +1530,42 @@ impl App {
         self.bar_menu = None;
     }
 
+    /// The video picture is on screen: in full screen, or on the Videos page
+    /// of the full player.
+    fn picture_on_screen(&self) -> bool {
+        self.video_on && (self.fullscreen || (!self.mini && self.pages.is_empty() && self.section == Section::Videos))
+    }
+
+    /// Opens or closes the statistics window. The statistics lie over the
+    /// picture while it is on screen, and are in a window of their own
+    /// otherwise, so they never push the page about.
+    fn sync_stats_window(&mut self) -> Task<Message> {
+        let wanted = self.show_stats && !self.picture_on_screen();
+        match (wanted, self.stats_window) {
+            (true, None) => {
+                let size = info::STATS_WINDOW_SIZE;
+                let (id, open) = cosmic::iced::window::open(cosmic::iced::window::Settings {
+                    size,
+                    min_size: Some(size),
+                    max_size: Some(size),
+                    resizable: false,
+                    minimizable: false,
+                    // it draws its own title bar, as the player does
+                    decorations: false,
+                    platform_specific: cosmic::iced::window::settings::PlatformSpecific { application_id: APP_ID.into(), ..Default::default() },
+                    ..Default::default()
+                });
+                self.stats_window = Some(id);
+                Task::batch([open.discard(), self.set_window_title("Statistics".into(), id)])
+            }
+            (false, Some(id)) => {
+                self.stats_window = None;
+                cosmic::iced::window::close(id)
+            }
+            _ => Task::none(),
+        }
+    }
+
     /// The picture is on a surface of its own below the window, so the window has to let it through.
     fn surface_shown(&self) -> bool {
         self.fullscreen && self.video_on && matches!(self.frame, Some(video::Picture::Surface(_)))
@@ -2523,7 +2563,8 @@ impl App {
                 }
             }
             Message::Volume(v) => self.set_volume(f64::from(v)),
-            Message::WindowResized(size) => {
+            Message::WindowResized(id, _) if self.core.main_window_id() != Some(id) => {}
+            Message::WindowResized(_, size) => {
                 self.window_width = size.width;
                 let reached = self.held_size.is_some_and(|h| (h.width - size.width).abs() < 1.0 && (h.height - size.height).abs() < 1.0);
                 if reached {
@@ -2852,6 +2893,7 @@ impl cosmic::Application for App {
             info_seq: 0,
             saving: false,
             show_stats: false,
+            stats_window: None,
             stats_music: Default::default(),
             stats_video: Default::default(),
             confirm_delete: None,
@@ -2900,7 +2942,7 @@ impl cosmic::Application for App {
             engine::subscription().map(Message::Engine),
             mpris::subscription().map(Message::Mpris),
             video::subscription(self.settings.gpu_video, self.settings.direct_video, self.video_size.clone(), self.full_flag.clone()).map(Message::Video),
-            cosmic::iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
+            cosmic::iced::window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
         ];
         // Escape also closes menus and panels when no video is shown
         if (self.menu.is_some() || self.panel.is_some() || self.prefs.capturing.is_some() || self.about || self.show_devices) && !self.video_on {
@@ -2919,6 +2961,17 @@ impl cosmic::Application for App {
             subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(50)).map(|_| Message::MarqueeTick));
         }
         Subscription::batch(subs)
+    }
+
+    fn on_close_requested(&self, id: cosmic::iced::window::Id) -> Option<Message> {
+        (self.stats_window == Some(id)).then_some(Message::Info(info::Msg::WindowGone(id)))
+    }
+
+    fn view_window(&self, id: cosmic::iced::window::Id) -> Element<'_, Message> {
+        if self.stats_window == Some(id) {
+            return self.stats_window_view();
+        }
+        widget::Space::new().width(Length::Fill).height(Length::Fill).into()
     }
 
     fn on_app_exit(&mut self) -> Option<Message> {
@@ -2943,6 +2996,8 @@ impl cosmic::Application for App {
         if let Some(read) = self.read_queue_info() {
             task = Task::batch([task, read]);
         }
+        // the statistics move between the picture and their own window
+        task = Task::batch([task, self.sync_stats_window()]);
         // the mini player has no menus, and the right-click menu goes with the picture
         let picture = self.video_on && (self.fullscreen || (self.pages.is_empty() && self.section == Section::Videos));
         if self.menu.is_some_and(|m| self.mini || (m.id == MenuId::Video && !picture)) {
@@ -3039,11 +3094,6 @@ impl App {
         }
         if let Some(panel) = self.info_panel() {
             page = page.push(panel);
-        }
-        // the statistics lie over the picture, and are listed here when it is not on screen
-        let picture = self.video_on && self.pages.is_empty() && self.section == Section::Videos;
-        if self.show_stats && !picture {
-            page = page.push(container(self.stats_card()).padding([4, 16]));
         }
         page = page.push(container(main).height(Length::Fill));
         page = page.push(palette::line()).push(status_bar(self));

@@ -21,7 +21,14 @@ const EDITABLE: [&str; 6] = ["mp3", "m4a", "flac", "ogg", "oga", "opus"];
 /// File types that can also take a cover picture.
 const COVERS: [&str; 3] = ["mp3", "m4a", "flac"];
 
-/// What the statistics overlay shows, as (mpv property, label).
+/// The statistics window's one size: room for every line of `STATS`.
+pub const STATS_WINDOW_SIZE: Size = Size::new(440.0, 360.0);
+const STATS_WINDOW_LABEL: f32 = 190.0;
+/// The overlay's label column, and the most it takes of the picture's width.
+const STATS_OVERLAY_LABEL: f32 = 150.0;
+const STATS_OVERLAY_WIDTH: f32 = 360.0;
+
+/// What the statistics show, as (mpv property, label).
 pub const STATS: &[(&str, &str)] = &[
     ("file-format", "Format"),
     ("video-codec", "Video codec"),
@@ -300,6 +307,10 @@ pub enum Msg {
     Saved(u64, Result<(), String>),
     Close,
     ToggleStats,
+    /// The statistics window's title bar was taken hold of.
+    DragStats,
+    /// A window closed; the statistics are off if it was theirs.
+    WindowGone(cosmic::iced::window::Id),
 }
 
 fn extension(path: &Path) -> String {
@@ -603,6 +614,17 @@ impl App {
             }
             Msg::Close => self.panel = None,
             Msg::ToggleStats => self.show_stats = !self.show_stats,
+            Msg::DragStats => {
+                if let Some(id) = self.stats_window {
+                    return cosmic::iced::window::drag(id);
+                }
+            }
+            Msg::WindowGone(id) => {
+                if self.stats_window == Some(id) {
+                    self.stats_window = None;
+                    self.show_stats = false;
+                }
+            }
         }
         Task::none()
     }
@@ -682,29 +704,57 @@ impl App {
         app_task(async move { Msg::Saved(seq, blocking(move || write_tags(&path, &changes, &cover)).await) })
     }
 
-    /// The statistics lines under their heading.
-    pub(super) fn stats_card(&self) -> Element<'_, Message> {
+    /// The statistics lines, a label column and a value column. `label` is
+    /// how wide the labels are.
+    fn stats_rows(&self, label: f32, empty: bool) -> Element<'_, Message> {
         let rows = self.stat_rows();
-        let mut card = column::with_capacity(rows.len() + 2).spacing(2).push(text::heading("Statistics"));
-        if rows.is_empty() {
+        let mut card = column::with_capacity(rows.len() + 1).spacing(2);
+        if rows.is_empty() && empty {
             card = card.push(text::caption("Nothing to show until something is playing."));
         }
-        for (label, value) in rows {
-            card = card.push(row::with_capacity(2).spacing(8).push(text::caption(label).width(Length::Fixed(190.0))).push(text::caption(value)));
+        for (name, value) in rows {
+            card = card.push(row::with_capacity(2).spacing(8).push(text::caption(name).width(Length::Fixed(label))).push(text::caption(value).ellipsize(pages::ONE_LINE)));
         }
-        lapin_ux_ui::a11y::group("Statistics", card)
+        card.into()
     }
 
-    /// The statistics card laid over the picture, light on a dark backing.
+    /// The statistics over the picture: small, see-through and out of the way
+    /// in the top corner. The pointer goes through them to the picture, so a
+    /// double click, the right-click menu and the bar still work under them.
+    /// Nothing is drawn until mpv has something to say.
     pub(super) fn stats_overlay(&self) -> Element<'_, Message> {
-        let card = container(self.stats_card()).padding(10).class(theme::Container::custom(|_| cosmic::iced::widget::container::Style {
+        let card = container(self.stats_rows(STATS_OVERLAY_LABEL, false)).padding([6, 10]).max_width(STATS_OVERLAY_WIDTH).class(theme::Container::custom(|_| cosmic::iced::widget::container::Style {
             text_color: Some(cosmic::iced::Color::WHITE),
             icon_color: Some(cosmic::iced::Color::WHITE),
-            background: Some(cosmic::iced::Color::from_rgba(0.0, 0.0, 0.0, 0.72).into()),
-            border: cosmic::iced::Border { radius: 8.0.into(), ..Default::default() },
+            background: Some(cosmic::iced::Color::from_rgba(0.0, 0.0, 0.0, 0.55).into()),
+            border: cosmic::iced::Border { radius: 6.0.into(), ..Default::default() },
             ..Default::default()
         }));
-        container(card).padding(12).into()
+        let shown: Element<'_, Message> = if self.stat_rows().is_empty() { column::with_capacity(0).into() } else { lapin_ux_ui::a11y::group("Statistics", card) };
+        container(shown).padding(12).into()
+    }
+
+    /// The statistics window: a title bar to move it by and a close button,
+    /// then the lines. It has one size, made to hold every line.
+    pub(super) fn stats_window_view(&self) -> Element<'_, Message> {
+        let name = container(text::body("Statistics").size(13).font(cosmic::font::semibold())).padding([0, 0, 0, 10]).width(Length::Fill).height(Length::Fill).align_y(Alignment::Center);
+        let drag = widget::mouse_area(name).on_press(Message::Info(Msg::DragStats));
+        let close = button::custom(container(crate::icons::icon("lapin-window-close", 16)).center(Length::Fill))
+            .width(Length::Fixed(32.0))
+            .height(Length::Fixed(28.0))
+            .padding(0)
+            .name("Close statistics")
+            .on_press(Message::Info(Msg::ToggleStats))
+            .class(palette::close_button());
+        let bar = container(row::with_capacity(2).spacing(8).padding([0, 6]).align_y(Alignment::Center).push(drag).push(close))
+            .width(Length::Fill)
+            .height(Length::Fixed(40.0))
+            .align_y(Alignment::Center)
+            .class(palette::panel());
+        let bar = lapin_ux_ui::a11y::group("Title bar", column::with_capacity(2).push(bar).push(palette::line()));
+        let body = container(scrollable(self.stats_rows(STATS_WINDOW_LABEL, true))).padding([12, 16]).width(Length::Fill).height(Length::Fill);
+        let page = column::with_capacity(2).push(bar).push(body);
+        container(lapin_ux_ui::a11y::group("Statistics", page)).class(palette::background()).width(Length::Fill).height(Length::Fill).into()
     }
 
     /// Properties or the tag editor, under the transport bar.
