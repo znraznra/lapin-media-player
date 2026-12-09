@@ -412,7 +412,7 @@ impl App {
 
     /// Songs as lines: number, title and artist, album, time, then the favourite
     /// and add buttons. Track numbers replace the row number on an album page.
-    fn song_column<'a>(&'a self, tracks: &[&'a Track], numbered: bool, list: &'static str) -> Element<'a, Message> {
+    fn song_column<'a>(&'a self, tracks: &[&'a Track], numbered: bool, list: &str) -> Element<'a, Message> {
         let items: Arc<Vec<Item>> = Arc::new(tracks.iter().map(|&t| Item::from(t)).collect());
         let widths = column_widths(self.settings.song_columns);
         let [album_w, time_w] = widths;
@@ -505,7 +505,7 @@ impl App {
     }
 
     /// A list of songs on a page, cut short when it is very long.
-    fn limited<'a>(&'a self, songs: &[usize], numbered: bool, list: &'static str) -> Element<'a, Message> {
+    fn limited<'a>(&'a self, songs: &[usize], numbered: bool, list: &str) -> Element<'a, Message> {
         let shown = self.tracks_at(&songs[..songs.len().min(LONG)]);
         let list_column = self.song_column(&shown, numbered, list);
         if songs.len() <= LONG {
@@ -645,19 +645,19 @@ impl App {
                 None => self.gone(key.name.clone()),
             },
             Page::Artist(name) => match catalog::group(&self.catalog.artists, name) {
-                Some(g) => self.group_page(g, true),
+                Some(g) => self.group_page(g, true, "artist"),
                 None => self.gone(name.clone()),
             },
             Page::Genre(name) => match catalog::group(&self.catalog.genres, name) {
-                Some(g) => self.group_page(g, true),
+                Some(g) => self.group_page(g, true, "genre"),
                 None => self.gone(name.clone()),
             },
             Page::Year(year) => match catalog::group(&self.catalog.years, &year.to_string()) {
-                Some(g) => self.group_page(g, true),
+                Some(g) => self.group_page(g, true, "year"),
                 None => self.gone(year.to_string()),
             },
             Page::Composer(name) => match catalog::group(&self.catalog.composers, name) {
-                Some(g) => self.group_page(g, false),
+                Some(g) => self.group_page(g, false, "composer"),
                 None => self.gone(name.clone()),
             },
             Page::Folder(dir) => self.folder_page(dir),
@@ -689,12 +689,12 @@ impl App {
             about = about.push(actions);
         }
         let head = row::with_capacity(2).spacing(16).push(picture).push(about);
-        let parts = vec![head.into(), self.limited(&album.tracks, true, "album")];
+        let parts = vec![head.into(), self.limited(&album.tracks, true, &format!("album:{}:{}:{}", album.key.name, album.key.artist, album.key.folder.display()))];
         self.titled(album.key.name.clone(), None, stack(parts))
     }
 
     /// An artist, genre, year or composer: their albums and songs.
-    fn group_page<'a>(&'a self, group: &'a Group, with_albums: bool) -> Element<'a, Message> {
+    fn group_page<'a>(&'a self, group: &'a Group, with_albums: bool, kind: &str) -> Element<'a, Message> {
         let mut parts: Vec<Element<'a, Message>> = Vec::with_capacity(3);
         parts.extend(play_actions(self.items_of(&group.tracks)));
         if with_albums {
@@ -703,7 +703,7 @@ impl App {
                 parts.push(shelf_row("Albums", albums, None));
             }
         }
-        parts.push(self.limited(&group.tracks, false, "group"));
+        parts.push(self.limited(&group.tracks, false, &format!("{kind}:{}", group.name)));
         self.titled(group.name.clone(), None, stack(parts))
     }
 
@@ -720,7 +720,7 @@ impl App {
             parts.push(widget::flex_row(cards).row_spacing(16).column_spacing(16).into());
         }
         if !songs.is_empty() {
-            parts.push(self.limited(&songs, false, "folder"));
+            parts.push(self.limited(&songs, false, &format!("folder:{}", dir.display())));
         }
         self.titled(name(dir), None, stack(parts))
     }
@@ -731,7 +731,7 @@ impl App {
         } else {
             let mut parts: Vec<Element<'a, Message>> = Vec::with_capacity(2);
             parts.extend(play_actions(self.items_of(&songs)));
-            parts.push(self.limited(&songs, false, title));
+            parts.push(self.limited(&songs, false, &format!("songs:{title}")));
             stack(parts)
         };
         self.titled(title.to_string(), None, content)
