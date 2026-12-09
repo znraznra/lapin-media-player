@@ -517,7 +517,10 @@ impl App {
     /// One saved station. It can be moved only while the whole list is shown.
     fn station_row<'a>(&'a self, i: usize, s: &'a Station, movable: bool) -> Element<'a, Message> {
         let on = Message::Radio;
-        let info = column::with_capacity(2).push(text::body(s.name.clone())).push(text::caption(s.genre.clone()));
+        let info = column::with_capacity(2)
+            .width(Length::Fill)
+            .push(text::body(s.name.clone()).ellipsize(crate::pages::ONE_LINE))
+            .push(text::caption(s.genre.clone()).ellipsize(crate::pages::ONE_LINE));
         let play = row::with_capacity(2).spacing(12).align_y(Alignment::Center).push(self.picture(&s.logo)).push(info);
         let mut line = row::with_capacity(6)
             .spacing(8)
@@ -558,7 +561,10 @@ impl App {
             .push(text::caption(DIRECTORY))
             .push(search);
         for (i, f) in state.results.iter().enumerate() {
-            let info = column::with_capacity(2).push(text::body(f.name.clone())).push(text::caption(f.caption()));
+            let info = column::with_capacity(2)
+                .width(Length::Fill)
+                .push(text::body(f.name.clone()).ellipsize(crate::pages::ONE_LINE))
+                .push(text::caption(f.caption()).ellipsize(crate::pages::ONE_LINE));
             let saved = self.stations.iter().any(|s| s.url == f.url);
             col = col.push(
                 row::with_capacity(2)
