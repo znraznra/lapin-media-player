@@ -3137,7 +3137,7 @@ fn about_dialog<'a>() -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .push(widget::text::title4("About Lapin Media Player").width(Length::Fill))
         .push(button::icon(crate::icons::get("lapin-window-close")).name("Close").on_press(close.clone()).class(palette::flat()));
-    let tile = container(lapin_ux_ui::a11y::hidden(crate::icons::cover("audio-x-generic-symbolic", 40))).center(Length::Fixed(84.0)).class(palette::cover("Lapin Media Player", 18.0));
+    let tile = lapin_ux_ui::a11y::hidden(crate::icons::app(84));
     let small = |s: &'static str| text::caption(s).width(Length::Fill);
     let notes = column::with_capacity(3)
         .spacing(8)
@@ -3204,7 +3204,7 @@ fn titlebar<'a>(mini: bool) -> Element<'a, Message> {
         .spacing(8)
         .padding([0, 0, 0, 6])
         .align_y(Alignment::Center)
-        .push(crate::icons::icon("audio-x-generic-symbolic", 14))
+        .push(lapin_ux_ui::a11y::hidden(crate::icons::app(16)))
         .push(text::body("Media Player").size(13).font(cosmic::font::semibold()));
     let mut drag = widget::mouse_area(container(name).width(Length::Fill).height(Length::Fill).align_y(Alignment::Center)).on_press(Message::WindowDrag);
     if !mini {

@@ -86,6 +86,14 @@ pub fn get(name: &str) -> theme_icon::Handle {
 }
 
 /// The icon called `name`, `size` pixels square.
+/// The player's own app icon, in colour, for its title bar. It is built in,
+/// so it shows even before the package has installed it into the icon theme.
+pub fn app(size: u16) -> theme_icon::Icon {
+    theme_icon::icon(theme_icon::from_svg_bytes(APP_ICON)).size(size)
+}
+
+const APP_ICON: &[u8] = include_bytes!("../data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg");
+
 pub fn icon(name: &str, size: u16) -> theme_icon::Icon {
     get(name).icon().size(size)
 }
@@ -145,6 +153,12 @@ mod tests {
         let svg = super::thin(super::drawing("folder-music-symbolic").unwrap(), 0.5);
         assert!(svg.contains("stroke-width=\"0.65\"") && svg.contains("stroke-width=\"0.55\""));
         assert!(svg.ends_with("</svg>"));
+    }
+
+    #[test]
+    fn app_icon_is_built_in() {
+        let svg = std::str::from_utf8(super::APP_ICON).unwrap();
+        assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
     }
 
     #[test]
