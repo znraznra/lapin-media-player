@@ -15,6 +15,7 @@
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e">
   <img alt="Engine: mpv" src="https://img.shields.io/badge/engine-mpv-6a3d9a">
   <img alt="Platform: Arch Linux" src="https://img.shields.io/badge/platform-Arch%20Linux-1793d1">
+  <a href="https://coderabbit.ai"><img alt="Reviewed by CodeRabbit: number of reviews" src="https://img.shields.io/coderabbit/prs/github/znraznra/lapin-media-player?label=reviewed%20by%20CodeRabbit&labelColor=171717&color=FF570A"></a>
 </p>
 
 <p align="center">
