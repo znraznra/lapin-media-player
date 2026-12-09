@@ -448,7 +448,7 @@ enum Message {
     /// half a second plays the list from there.
     PickItem(String, std::sync::Arc<Vec<Item>>, usize),
     /// The pointer came onto or left a track row, so a drag can start from it.
-    HoverItem(Option<Item>),
+    HoverItem(Option<(String, Item)>),
     /// The pointer left a track row: hover is cleared only if it is still on that row.
     LeaveItem(String),
     /// The pointer came into or left the queue.
@@ -456,7 +456,8 @@ enum Message {
     /// Pointer moved, left button pressed or let go, while a row is under the
     /// pointer or a drag is on.
     TrackMove(Point),
-    TrackPress,
+    /// A track row was pressed down: a drag from it may start.
+    TrackDown(Item),
     TrackRelease,
     PlayStation(usize),
     PlayPause,
@@ -581,7 +582,7 @@ struct App {
     picked: Option<String>,
     last_pick: Option<(String, std::time::Instant)>,
     /// The track under the pointer, the drag from it, and where the pointer is.
-    hover_item: Option<Item>,
+    hover_item: Option<(String, Item)>,
     track_drag: Option<TrackDrag>,
     cursor: Point,
     queue_hover: bool,
@@ -1967,7 +1968,7 @@ impl App {
                     }
                     r.into()
                 } else {
-                    let list = self.track_rows(self.visible_tracks(Kind::Video));
+                    let list = self.track_rows("videos", self.visible_tracks(Kind::Video));
                     // without the in-window player the picture is in mpv's own window
                     if self.inline_queue() {
                         row::with_capacity(2).push(container(list).width(Length::Fill)).push(self.queue_panel()).into()
@@ -2734,8 +2735,8 @@ impl App {
                 }
             }
             Message::HoverItem(item) => self.hover_item = item,
-            Message::LeaveItem(target) => {
-                if self.hover_item.as_ref().is_some_and(|h| h.target == target) {
+            Message::LeaveItem(key) => {
+                if self.hover_item.as_ref().is_some_and(|(k, _)| *k == key) {
                     self.hover_item = None;
                 }
             }
@@ -2748,11 +2749,7 @@ impl App {
                     }
                 }
             }
-            Message::TrackPress => {
-                if let Some(item) = self.hover_item.clone() {
-                    self.track_drag = Some(TrackDrag { item, from: self.cursor, moved: false });
-                }
-            }
+            Message::TrackDown(item) => self.track_drag = Some(TrackDrag { item, from: self.cursor, moved: false }),
             Message::TrackRelease => {
                 if let Some(drag) = self.track_drag.take() {
                     // dropped over the queue after moving: add it to the end
@@ -3411,10 +3408,7 @@ fn track_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event::
     use cosmic::iced::{Event, mouse};
     match event {
         Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::TrackMove(position)),
-        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Message::TrackPress),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::TrackRelease),
-        // rows may scroll under a still pointer without an enter, so the old hover is dropped
-        Event::Mouse(mouse::Event::WheelScrolled { .. }) => Some(Message::HoverItem(None)),
         _ => None,
     }
 }

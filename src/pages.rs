@@ -412,7 +412,7 @@ impl App {
 
     /// Songs as lines: number, title and artist, album, time, then the favourite
     /// and add buttons. Track numbers replace the row number on an album page.
-    fn song_column<'a>(&'a self, tracks: &[&'a Track], numbered: bool) -> Element<'a, Message> {
+    fn song_column<'a>(&'a self, tracks: &[&'a Track], numbered: bool, list: &'static str) -> Element<'a, Message> {
         let items: Arc<Vec<Item>> = Arc::new(tracks.iter().map(|&t| Item::from(t)).collect());
         let widths = column_widths(self.settings.song_columns);
         let [album_w, time_w] = widths;
@@ -441,10 +441,10 @@ impl App {
             let key = t.path.to_string_lossy().into_owned();
             let fav = self.favourites.contains(&key);
             let target = items[i].target.clone();
-            let pick = format!("tracks:{i}:{target}");
+            let pick = format!("{list}:{i}:{target}");
             let chosen = self.picked.as_deref() == Some(pick.as_str());
-            let play = button::custom(container(content).clip(true)).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(pick, items.clone(), i));
-            let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some(items[i].clone()))).on_exit(Message::LeaveItem(target));
+            let play = button::custom(container(content).clip(true)).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(pick.clone(), items.clone(), i)).on_press_down(Message::TrackDown(items[i].clone()));
+            let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some((pick.clone(), items[i].clone())))).on_exit(Message::LeaveItem(pick));
             let star = button::icon(crate::icons::get(if fav { "starred-symbolic" } else { "non-starred-symbolic" }))
                 .name(if fav { "Remove from favourites" } else { "Add to favourites" })
                 .on_press(Message::ToggleFavourite(key));
@@ -455,11 +455,11 @@ impl App {
         col.into()
     }
 
-    pub(super) fn track_rows<'a>(&'a self, tracks: Vec<&'a Track>) -> Element<'a, Message> {
+    pub(super) fn track_rows<'a>(&'a self, list: &'static str, tracks: Vec<&'a Track>) -> Element<'a, Message> {
         if tracks.is_empty() {
             return self.empty(if self.scanning { "Looking for your music and videos..." } else { "Nothing here yet. Put music in your Music folder or videos in Videos, or use File > Open." });
         }
-        scrollable(container(self.song_column(&tracks, false)).padding([0, 16])).height(Length::Fill).into()
+        scrollable(container(self.song_column(&tracks, false, list)).padding([0, 16])).height(Length::Fill).into()
     }
 
     pub(super) fn visible_tracks(&self, kind: Kind) -> Vec<&Track> {
@@ -505,15 +505,15 @@ impl App {
     }
 
     /// A list of songs on a page, cut short when it is very long.
-    fn limited<'a>(&'a self, songs: &[usize], numbered: bool) -> Element<'a, Message> {
+    fn limited<'a>(&'a self, songs: &[usize], numbered: bool, list: &'static str) -> Element<'a, Message> {
         let shown = self.tracks_at(&songs[..songs.len().min(LONG)]);
-        let list = self.song_column(&shown, numbered);
+        let list_column = self.song_column(&shown, numbered, list);
         if songs.len() <= LONG {
-            return list;
+            return list_column;
         }
         column::with_capacity(2)
             .spacing(8)
-            .push(list)
+            .push(list_column)
             .push(text::caption(format!("Showing the first {LONG} of {} songs. Play includes every song.", songs.len())))
             .into()
     }
@@ -538,8 +538,8 @@ impl App {
                 let cards: Vec<_> = self.catalog.albums.iter().filter(|a| self.shows(&a.tracks)).map(|a| self.album_card(a)).collect();
                 self.titled(title, None, self.cards_or_empty(cards))
             }
-            Section::Songs => self.titled(title, None, self.track_rows(self.visible_tracks(Kind::Audio))),
-            Section::Favourites => self.titled(title, None, self.track_rows(self.favourite_tracks())),
+            Section::Songs => self.titled(title, None, self.track_rows("songs", self.visible_tracks(Kind::Audio))),
+            Section::Favourites => self.titled(title, None, self.track_rows("favourites", self.favourite_tracks())),
             // The others draw their own pages.
             _ => self.empty(""),
         }
@@ -595,7 +595,7 @@ impl App {
             parts.push(shelf_row("Albums", albums, None));
         }
         if !songs.is_empty() {
-            parts.push(column::with_capacity(2).spacing(8).push(palette::h2("Songs")).push(self.song_column(&self.tracks_at(&songs), false)).into());
+            parts.push(column::with_capacity(2).spacing(8).push(palette::h2("Songs")).push(self.song_column(&self.tracks_at(&songs), false, "recent")).into());
         }
         if parts.is_empty() {
             return self.empty(if self.scanning { "Looking for your music..." } else { NO_MUSIC });
@@ -689,7 +689,7 @@ impl App {
             about = about.push(actions);
         }
         let head = row::with_capacity(2).spacing(16).push(picture).push(about);
-        let parts = vec![head.into(), self.limited(&album.tracks, true)];
+        let parts = vec![head.into(), self.limited(&album.tracks, true, "album")];
         self.titled(album.key.name.clone(), None, stack(parts))
     }
 
@@ -703,7 +703,7 @@ impl App {
                 parts.push(shelf_row("Albums", albums, None));
             }
         }
-        parts.push(self.limited(&group.tracks, false));
+        parts.push(self.limited(&group.tracks, false, "group"));
         self.titled(group.name.clone(), None, stack(parts))
     }
 
@@ -720,7 +720,7 @@ impl App {
             parts.push(widget::flex_row(cards).row_spacing(16).column_spacing(16).into());
         }
         if !songs.is_empty() {
-            parts.push(self.limited(&songs, false));
+            parts.push(self.limited(&songs, false, "folder"));
         }
         self.titled(name(dir), None, stack(parts))
     }
@@ -731,7 +731,7 @@ impl App {
         } else {
             let mut parts: Vec<Element<'a, Message>> = Vec::with_capacity(2);
             parts.extend(play_actions(self.items_of(&songs)));
-            parts.push(self.limited(&songs, false));
+            parts.push(self.limited(&songs, false, title));
             stack(parts)
         };
         self.titled(title.to_string(), None, content)
@@ -778,8 +778,8 @@ impl App {
                 let target = items[i].target.clone();
                 let key = format!("playlist:{id}:{i}:{target}");
                 let chosen = self.picked.as_deref() == Some(key.as_str());
-                let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(key, items.clone(), i));
-                let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some(items[i].clone()))).on_exit(Message::LeaveItem(target));
+                let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(key.clone(), items.clone(), i)).on_press_down(Message::TrackDown(items[i].clone()));
+                let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some((key.clone(), items[i].clone())))).on_exit(Message::LeaveItem(key));
                 let up = button::icon(crate::icons::get("go-up-symbolic")).name("Move up").on_press_maybe((i > 0).then_some(Message::MoveSong(id, i, true)));
                 let down = button::icon(crate::icons::get("go-down-symbolic")).name("Move down").on_press_maybe((i < last).then_some(Message::MoveSong(id, i, false)));
                 let remove = button::icon(crate::icons::get("list-remove-symbolic")).name("Remove from playlist").on_press(Message::RemoveSong(id, i));
