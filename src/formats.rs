@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The audio and video file types the player opens by default. The choice is
+//! kept in the player's own settings, and Apply writes it to the defaults file
+//! the package ships for Lapin UX sessions. That file is in a system folder, so
+//! writing it asks for an administrator password (through `pkexec`).
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+/// The defaults file for Lapin UX sessions. The package installs it, and only
+/// this player writes it, through Apply.
+pub const SYSTEM_FILE: &str = "/usr/share/applications/lapinux-mimeapps.list";
+/// The desktop entry the defaults point at.
+const DESKTOP_ID: &str = "dev.lapinux.MediaPlayer.desktop";
+/// The shared MIME database, which lists every known type and its file endings.
+const SHARED_TYPES: &str = "/usr/share/mime/types";
+const SHARED_GLOBS: &str = "/usr/share/mime/globs2";
+/// The header written at the top of the defaults file.
+const HEADER: &str = "# Default apps inside a Lapin UX session only (the desktop-specific file\n\
+# for XDG_CURRENT_DESKTOP=LapinUX). Other desktops never read it, and the\n\
+# user's own ~/.config/mimeapps.list still wins over it.\n\
+# Written by Lapin Media Player from Settings > File types.\n";
+
+/// What is chosen before the person changes anything: the same types the
+/// package's defaults file names.
+pub const DEFAULT_TYPES: [&str; 15] = [
+    "audio/mpeg",
+    "audio/flac",
+    "audio/ogg",
+    "audio/x-wav",
+    "audio/mp4",
+    "audio/aac",
+    "audio/opus",
+    "audio/x-vorbis+ogg",
+    "video/mp4",
+    "video/x-matroska",
+    "video/webm",
+    "video/quicktime",
+    "video/x-msvideo",
+    "audio/x-mpegurl",
+    "audio/x-scpls",
+];
+
+/// One audio or video type that can be chosen, with its usual file endings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Format {
+    pub mime: String,
+    /// Endings such as `.flac`, separated by spaces. Empty when none are known.
+    pub endings: String,
+}
+
+impl Format {
+    /// The line shown beside the switch: the type, then its endings.
+    pub fn label(&self) -> String {
+        if self.endings.is_empty() { self.mime.clone() } else { format!("{}   {}", self.mime, self.endings) }
+    }
+}
+
+/// Only audio and video types with plain names can be written to the file.
+pub fn is_media(mime: &str) -> bool {
+    let media = mime.starts_with("audio/") || mime.starts_with("video/");
+    media && mime.matches('/').count() == 1 && mime.bytes().all(|b| b.is_ascii_alphanumeric() || b"/+.-_".contains(&b))
+}
+
+/// Every audio and video type the system knows, with its file endings. When
+/// the shared database cannot be read, the defaults are all there is.
+pub fn formats() -> Vec<Format> {
+    let types = std::fs::read_to_string(SHARED_TYPES).unwrap_or_default();
+    let globs = std::fs::read_to_string(SHARED_GLOBS).unwrap_or_default();
+    build(&types, &globs)
+}
+
+/// The list the Settings page shows. The shipped defaults are always in it, even
+/// where the system database does not know them, so they can be unticked.
+fn build(types: &str, globs: &str) -> Vec<Format> {
+    let endings = endings_from_globs(globs);
+    let mut list = media_from_types(types);
+    list.extend(DEFAULT_TYPES.iter().map(|t| (*t).to_string()));
+    list.sort();
+    list.dedup();
+    list.into_iter()
+        .map(|mime| {
+            let endings = endings.get(&mime).map(|e| e.join(" ")).unwrap_or_default();
+            Format { mime, endings }
+        })
+        .collect()
+}
+
+/// The audio and video names in the shared `types` list, sorted.
+fn media_from_types(text: &str) -> Vec<String> {
+    let mut list: Vec<String> = text.lines().map(str::trim).filter(|l| is_media(l)).map(String::from).collect();
+    list.sort();
+    list.dedup();
+    list
+}
+
+/// The plain `*.ext` endings from the shared `globs2` list, by type.
+fn endings_from_globs(text: &str) -> BTreeMap<String, Vec<String>> {
+    let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
+        let mut parts = line.splitn(3, ':');
+        let (_weight, mime, glob) = (parts.next(), parts.next(), parts.next());
+        let (Some(mime), Some(glob)) = (mime, glob) else { continue };
+        let Some(ext) = glob.strip_prefix("*.") else { continue };
+        if !is_media(mime) || ext.is_empty() || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let ending = format!(".{ext}");
+        let list = map.entry(mime.to_string()).or_default();
+        if !list.contains(&ending) {
+            list.push(ending);
+        }
+    }
+    for list in map.values_mut() {
+        list.sort();
+    }
+    map
+}
+
+/// Turns one type on or off in a chosen list, keeping it sorted.
+pub fn set(chosen: &mut Vec<String>, mime: &str, on: bool) {
+    chosen.retain(|t| t != mime);
+    if on {
+        chosen.push(mime.to_string());
+    }
+    chosen.sort();
+}
+
+/// The defaults file for these types. Only audio and video types are written.
+pub fn file_text(chosen: &[String]) -> String {
+    let mut list: Vec<&str> = chosen.iter().map(String::as_str).filter(|t| is_media(t)).collect();
+    list.sort();
+    list.dedup();
+    let mut out = String::from(HEADER);
+    out.push_str("[Default Applications]\n");
+    for mime in list {
+        out.push_str(&format!("{mime}={DESKTOP_ID}\n"));
+    }
+    out
+}
+
+/// Writes the defaults file. When it already says this, nothing is asked for.
+/// Otherwise `pkexec` asks for an administrator password and `tee` writes the
+/// file. Errors are shown to the person as they are.
+pub fn apply(chosen: &[String]) -> Result<(), String> {
+    let text = file_text(chosen);
+    if std::fs::read_to_string(SYSTEM_FILE).ok().as_deref() == Some(text.as_str()) {
+        return Ok(());
+    }
+    let mut child = Command::new("pkexec")
+        .arg("/usr/bin/tee")
+        .arg(SYSTEM_FILE)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not ask for the administrator password: {e}. Is polkit installed?"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // a write that fails here shows up in the exit status below
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    // pkexec exits 126 when the password request is dismissed
+    if out.status.code() == Some(126) {
+        return Err("Nothing was changed, because the password request was cancelled.".into());
+    }
+    let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(if why.is_empty() { "Nothing was changed. The defaults could not be written.".into() } else { format!("Nothing was changed: {why}") })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TYPES: &str = "application/ogg\naudio/flac\naudio/mpeg\naudio/x-wav\nimage/png\nvideo/mp4\nvideo/x-matroska\n";
+    const GLOBS: &str = "# comment\n50:audio/flac:*.flac\n50:audio/mpeg:*.mp3\n50:audio/mpeg:*.MP2\n50:audio/mpeg:*.[Mm]p3\n50:video/mp4:*.mp4\n50:image/png:*.png\n";
+
+    #[test]
+    fn only_audio_and_video_names_are_media() {
+        assert!(is_media("audio/flac"));
+        assert!(is_media("video/x-matroska"));
+        assert!(is_media("audio/x-vorbis+ogg"));
+        assert!(!is_media("application/ogg"));
+        assert!(!is_media("audio/flac\n[Desktop Action]"));
+        assert!(!is_media("video/x=evil"));
+        assert!(!is_media("audio/../../x"));
+    }
+
+    #[test]
+    fn builds_the_list_with_endings() {
+        let list = build(TYPES, GLOBS);
+        let find = |mime: &str| list.iter().find(|f| f.mime == mime).cloned().unwrap();
+        // not audio or video, so never offered
+        assert!(list.iter().all(|f| is_media(&f.mime)));
+        assert!(!list.iter().any(|f| f.mime == "image/png" || f.mime == "application/ogg"));
+        assert_eq!(find("audio/flac").endings, ".flac");
+        // the bracket pattern is skipped, and endings sort with capitals first
+        assert_eq!(find("audio/mpeg").endings, ".MP2 .mp3");
+        assert_eq!(find("audio/x-wav").endings, "");
+        assert_eq!(find("audio/flac").label(), "audio/flac   .flac");
+        assert_eq!(find("audio/x-wav").label(), "audio/x-wav");
+    }
+
+    #[test]
+    fn the_shipped_defaults_are_always_listed() {
+        // this database lacks them, yet they must still be offered
+        let list = build("", "");
+        assert_eq!(list.len(), DEFAULT_TYPES.len());
+        let all = build(TYPES, GLOBS);
+        assert!(DEFAULT_TYPES.iter().all(|t| all.iter().any(|f| f.mime == *t)));
+    }
+
+    #[test]
+    fn toggles_keep_the_list_sorted_and_unique() {
+        let mut chosen = Vec::new();
+        set(&mut chosen, "video/mp4", true);
+        set(&mut chosen, "audio/flac", true);
+        set(&mut chosen, "video/mp4", true);
+        assert_eq!(chosen, ["audio/flac", "video/mp4"]);
+        set(&mut chosen, "audio/flac", false);
+        assert_eq!(chosen, ["video/mp4"]);
+    }
+
+    #[test]
+    fn the_file_names_only_chosen_media_types() {
+        let chosen = vec!["video/mp4".to_string(), "text/plain".to_string(), "audio/flac\n[Evil]".to_string(), "audio/flac".to_string()];
+        let text = file_text(&chosen);
+        assert!(text.contains("[Default Applications]\naudio/flac=dev.lapinux.MediaPlayer.desktop\nvideo/mp4=dev.lapinux.MediaPlayer.desktop\n"));
+        assert!(!text.contains("text/plain"));
+        assert!(!text.contains("Evil"));
+    }
+
+    #[test]
+    fn the_defaults_are_all_media_types() {
+        assert!(DEFAULT_TYPES.iter().all(|t| is_media(t)));
+        let text = file_text(&DEFAULT_TYPES.iter().map(|t| (*t).to_string()).collect::<Vec<_>>());
+        assert_eq!(text.matches("=dev.lapinux.MediaPlayer.desktop").count(), DEFAULT_TYPES.len());
+    }
+}

@@ -9,6 +9,7 @@ mod advanced;
 mod catalog;
 mod direct;
 mod engine;
+mod formats;
 mod icons;
 mod info;
 mod keys;

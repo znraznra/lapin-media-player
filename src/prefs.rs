@@ -17,17 +17,19 @@ pub(super) enum SettingsPage {
     Video,
     Subtitles,
     Library,
+    Formats,
     Network,
     Keys,
     Advanced,
 }
 
-const PAGES: [(SettingsPage, &str); 8] = [
+const PAGES: [(SettingsPage, &str); 9] = [
     (SettingsPage::Playback, "Playback"),
     (SettingsPage::Audio, "Audio"),
     (SettingsPage::Video, "Video"),
     (SettingsPage::Subtitles, "Subtitles"),
     (SettingsPage::Library, "Library"),
+    (SettingsPage::Formats, "File types"),
     (SettingsPage::Network, "Network"),
     (SettingsPage::Keys, "Keyboard and mouse"),
     (SettingsPage::Advanced, "Advanced"),
@@ -89,6 +91,14 @@ pub(super) enum Msg {
     Key(String),
     Wheel(f32),
     DoubleClick,
+    /// Every audio and video type ticked, or none.
+    FormatsAll(bool),
+    /// One audio or video type ticked or unticked, by its name.
+    Format(String, bool),
+    /// Write the ticked types as the defaults.
+    FormatsApply,
+    /// How writing them went.
+    FormatsApplied(Result<(), String>),
 }
 
 /// What the Settings pages and the resume positions need to remember.
@@ -103,11 +113,15 @@ pub(super) struct State {
     pub positions: positions::Positions,
     pub position_saved: f64,
     pub wheel: f32,
+    /// Every audio and video type the system knows, for the File types page.
+    pub formats: Vec<crate::formats::Format>,
+    /// What the last Apply did, or that it is waiting for the password.
+    pub formats_status: Option<String>,
 }
 
 impl State {
     pub fn load() -> Self {
-        Self { positions: positions::Positions::load(&positions_path()), ..Self::default() }
+        Self { positions: positions::Positions::load(&positions_path()), formats: crate::formats::formats(), ..Self::default() }
     }
 }
 
@@ -569,6 +583,25 @@ impl App {
                     return self.do_action(if up { Action::Fwd10 } else { Action::Back10 });
                 }
             }
+            Msg::FormatsAll(on) => {
+                let chosen: Vec<String> = if on { self.prefs.formats.iter().map(|f| f.mime.clone()).collect() } else { Vec::new() };
+                self.change_settings(|s| s.file_types = chosen);
+            }
+            Msg::Format(mime, on) => self.change_settings(|s| crate::formats::set(&mut s.file_types, &mime, on)),
+            Msg::FormatsApply => {
+                let chosen = self.settings.file_types.clone();
+                self.prefs.formats_status = Some("Asking for the administrator password…".into());
+                return Task::future(async move {
+                    let result = tokio::task::spawn_blocking(move || crate::formats::apply(&chosen)).await.unwrap_or_else(|e| Err(e.to_string()));
+                    cosmic::Action::App(Message::Pref(Msg::FormatsApplied(result)))
+                });
+            }
+            Msg::FormatsApplied(result) => {
+                self.prefs.formats_status = Some(match result {
+                    Ok(()) => "Saved. The file types you ticked open in Lapin Media Player in a Lapin UX session.".into(),
+                    Err(why) => why,
+                });
+            }
             Msg::DoubleClick => {
                 if self.settings.double_click == settings::DOUBLE_CLICKS[1] {
                     return self.do_action(Action::PlayPause);
@@ -610,6 +643,7 @@ impl App {
             SettingsPage::Video => self.video_settings(),
             SettingsPage::Subtitles => self.subtitle_settings(),
             SettingsPage::Library => self.library_settings(),
+            SettingsPage::Formats => self.formats_settings(),
             SettingsPage::Network => self.network_settings(),
             SettingsPage::Keys => self.key_settings(),
             SettingsPage::Advanced => self.advanced_settings(),
@@ -738,6 +772,40 @@ impl App {
         out.push(heading("Titles and pictures"));
         out.push(toggle("Read titles, artists and albums from the files", s.use_tags, Message::Toggle(Switch::UseTags)));
         out.push(toggle("Show album pictures", s.show_covers, Message::Toggle(Switch::ShowCovers)));
+        out
+    }
+
+    /// Every audio and video type as a switch, with select all and select none
+    /// above them so nobody has to scroll past the lot to change a few.
+    fn formats_settings(&self) -> Vec<Element<'_, Message>> {
+        let chosen = &self.settings.file_types;
+        let total = self.prefs.formats.len();
+        let mut out = vec![heading("Opened by default")];
+        out.push(note(format!(
+            "Tick the file types Lapin Media Player should open by default. Apply makes them the defaults for Lapin UX sessions, and asks for an administrator password to write them. {} of {total} ticked.",
+            chosen.len()
+        )));
+        out.push(setting(
+            row::with_capacity(3)
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(crate::palette::plain("Select all").name("Select all file types").on_press(Message::Pref(Msg::FormatsAll(true))))
+                .push(crate::palette::plain("Select none").name("Select none file types").on_press(Message::Pref(Msg::FormatsAll(false))))
+                .push(
+                    container(crate::palette::primary("Apply").name("Apply the ticked file types as the defaults").on_press(Message::Pref(Msg::FormatsApply)))
+                        .width(Length::Fill)
+                        .align_x(Alignment::End),
+                ),
+        ));
+        if let Some(status) = &self.prefs.formats_status {
+            out.push(note(status.clone()));
+        }
+        let switches = self.prefs.formats.iter().fold(column::with_capacity(total).spacing(6), |col, f| {
+            let on = chosen.contains(&f.mime);
+            let mime = f.mime.clone();
+            col.push(setting(widget::toggler(on).label(f.label()).width(Length::Fill).on_toggle(move |v| Message::Pref(Msg::Format(mime.clone(), v)))))
+        });
+        out.push(lapin_ux_ui::a11y::group("File types", switches));
         out
     }
 

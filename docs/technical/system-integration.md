@@ -9,7 +9,9 @@
 
 ## Default player
 
-This package ships `/usr/share/applications/lapinux-mimeapps.list`, the desktop-specific defaults file for `XDG_CURRENT_DESKTOP=LapinUX`, which names this player for audio and video. Only a Lapin session reads it, other desktops never do, and `~/.config/mimeapps.list` still wins over it. Nothing is written into the user's own `mimeapps.list`, so no `items()` entry is needed, and removing the package removes the file.
+This package ships `/usr/share/applications/lapinux-mimeapps.list`, the desktop-specific defaults file for `XDG_CURRENT_DESKTOP=LapinUX`, which names this player for the audio and video types ticked in Settings > File types. Only a Lapin session reads it, other desktops never do, and `~/.config/mimeapps.list` still wins over it.
+
+The player's desktop entry lists every audio and video type in the shared MIME database, plus the shipped defaults, so a ticked type always resolves to this player. Apply in File types writes the ticked types to the defaults file. That file is in a system folder, so Apply asks for an administrator password through `pkexec`, and only `/usr/bin/tee` is run as the administrator. If the file already says what is ticked, nothing is asked for. A cancelled or refused request changes nothing. Nothing is written into the user's own `mimeapps.list`, so no `items()` entry is needed, and removing the package removes the file.
 
 
 ## Coexistence

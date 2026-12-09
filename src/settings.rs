@@ -156,6 +156,9 @@ pub struct Settings {
     pub song_columns: [u16; 2],
     /// Width of the queue beside the page, in pixels.
     pub queue_width: u16,
+    /// Audio and video types chosen to open here by default. Apply writes them
+    /// to the system defaults file for Lapin UX sessions.
+    pub file_types: Vec<String>,
 }
 
 impl Default for Settings {
@@ -195,6 +198,7 @@ impl Default for Settings {
             advanced: Vec::new(),
             song_columns: crate::pages::SONG_COLUMNS,
             queue_width: crate::QUEUE_WIDTH,
+            file_types: crate::formats::DEFAULT_TYPES.iter().map(|t| (*t).to_string()).collect(),
         }
     }
 }
