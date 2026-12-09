@@ -29,6 +29,8 @@ depends=(
     'vulkan-icd-loader' 'wayland' 'zlib'
     # The player itself
     'fontconfig' 'xdg-utils' 'xdg-desktop-portal' 'cosmic-icon-theme'
+    # File types: pkexec asks for the administrator password on Apply
+    'polkit'
 )
 makedepends=(
     'cargo' 'git' 'meson' 'python-docutils' 'ladspa' 'wayland-protocols'
