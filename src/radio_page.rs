@@ -397,7 +397,15 @@ impl App {
                     let next = form.station(form.index.and_then(|i| self.stations.get(i)));
                     let logo = next.logo.clone();
                     match form.index.and_then(|i| self.stations.get_mut(i)) {
-                        Some(old) => *old = next,
+                        Some(old) => {
+                            // the playing station got a new address: what plays
+                            // is still the old one, so it goes on as a station on trial
+                            if self.station == form.index && old.url != next.url {
+                                self.radio.trying = Some((self.playback, old.clone()));
+                                self.station = None;
+                            }
+                            *old = next;
+                        }
                         None => self.stations.push(next),
                     }
                     self.save_stations();
