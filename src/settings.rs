@@ -152,6 +152,8 @@ pub struct Settings {
     pub wheel: String,
     /// Extra engine options, one `name=value` each.
     pub advanced: Vec<String>,
+    /// Song list column widths in pixels: Album, then Time. Title takes the rest.
+    pub song_columns: [u16; 2],
 }
 
 impl Default for Settings {
@@ -189,6 +191,7 @@ impl Default for Settings {
             double_click: DOUBLE_CLICKS[0].to_string(),
             wheel: WHEELS[0].to_string(),
             advanced: Vec::new(),
+            song_columns: crate::pages::SONG_COLUMNS,
         }
     }
 }

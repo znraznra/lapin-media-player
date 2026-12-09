@@ -4,7 +4,7 @@
 
 ## Two views
 
-- **Music library**: a search box and a sidebar with Listen Now, Browse (Genres, Years, Composers, Folders), Radio, Library (Recently Added, Artists, Albums, Songs, Favourite Songs, Videos, Made for You), your Playlists and Settings, plus a transport bar (previous, play/pause, next, shuffle, repeat, seek, volume, output device, queue). Below 900 px wide the volume slider folds into a speaker button that opens it under the bar. The window cannot be made narrower than 720 px. Cards show album pictures, or a coloured tile where there is none. Song lists show a header row with Title, Album and Time columns; the time comes from the file.
+- **Music library**: a search box and a sidebar with Listen Now, Browse (Genres, Years, Composers, Folders), Radio, Library (Recently Added, Artists, Albums, Songs, Favourite Songs, Videos, Made for You), your Playlists and Settings, plus a transport bar (previous, play/pause, next, shuffle, repeat, seek, volume, output device, queue). Below 900 px wide the volume slider folds into a speaker button that opens it under the bar. The window cannot be made narrower than 720 px. Cards show album pictures, or a coloured tile where there is none. Song lists show a header row with Title, Album and Time columns; the time comes from the file. Dragging the edges between the column headings makes Album and Time wider or narrower, Title takes the rest, and the widths are saved (`settings.json`). Every cell stays on one line and ends in "…" when it does not fit.
 - **Video mode**: Videos lists the video files found; playing one shows the picture inside the window (see below) with the playlist beside it.
 
 ## Music pages

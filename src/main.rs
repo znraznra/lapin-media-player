@@ -429,6 +429,13 @@ enum Message {
     ReleaseLimits(u32),
     /// Shows or hides the volume slider of a narrow window.
     ToggleVolumePop,
+    /// A song list column edge was grabbed: 0 is between Title and Album, 1
+    /// between Album and Time.
+    ColumnGrab(usize),
+    /// The pointer moved while a column edge is held, at this window x.
+    ColumnMove(f32),
+    /// The column edge was let go.
+    ColumnDrop,
     /// The pointer moved over the picture.
     Pointer(Point),
     /// A menu entry was chosen: the menu closes, then the message is handled.
@@ -483,6 +490,9 @@ struct App {
     show_queue: bool,
     /// Width of the window. Under `NARROW_WIDTH` the volume slider is folded away.
     window_width: f32,
+    /// The song list column edge being dragged, the pointer x where the drag
+    /// began (known from the first move) and the widths at that point.
+    col_drag: Option<(usize, Option<f32>, [u16; 2])>,
     /// The volume slider of a narrow window is open.
     vol_open: bool,
     /// Properties or the tag editor, under the transport bar.
@@ -1061,7 +1071,10 @@ impl App {
             }
             E::Loaded => {
                 self.awaiting_start = false;
-                self.notice = None;
+                // the mini player can't show a notice, so it waits for the full player
+                if !self.mini {
+                    self.notice = None;
+                }
                 self.fail_streak = 0;
                 self.station_loaded();
                 self.continue_where_left();
@@ -1345,6 +1358,11 @@ impl App {
     /// The notices and errors shown in the status bar, most important first.
     fn messages(&self) -> impl Iterator<Item = &String> {
         self.problem.as_ref().or(self.notice.as_ref()).into_iter().chain(self.fallback.as_ref()).chain(self.history_problem.as_ref())
+    }
+
+    /// Every notice and error that is up, shown or not, to tell when a new one comes.
+    fn all_messages(&self) -> impl Iterator<Item = &String> {
+        [&self.problem, &self.notice, &self.fallback, &self.history_problem].into_iter().flatten()
     }
 
     /// Whether the playlist opens beside the video list while a video plays.
@@ -2093,7 +2111,12 @@ impl App {
     /// What the desktop's media controls should show.
     fn mpris_state(&self) -> mpris::State {
         let has_media = self.active().is_some() && self.playing.is_some();
-        let shown = self.shown();
+        let mut shown = self.shown();
+        // a stream opened by its address has no station details: the song it
+        // names beats the address as the title
+        if self.station_info().is_none() && !self.now.stream_title.is_empty() {
+            shown.title = self.now.stream_title.clone();
+        }
         mpris::State {
             has_media,
             playing: has_media && !self.now.paused,
@@ -2438,6 +2461,18 @@ impl App {
             }
             Message::Nudge => {}
             Message::ToggleVolumePop => self.vol_open = !self.vol_open,
+            Message::ColumnGrab(edge) => self.col_drag = Some((edge, None, self.settings.song_columns)),
+            Message::ColumnMove(x) => {
+                if let Some((edge, start, widths)) = &mut self.col_drag {
+                    let from = *start.get_or_insert(x);
+                    self.settings.song_columns = pages::drag_columns(*edge, *widths, x - from);
+                }
+            }
+            Message::ColumnDrop => {
+                if self.col_drag.take().is_some() {
+                    self.save_settings();
+                }
+            }
             Message::Scanned(id, t, skipped) => {
                 if id != self.scan_id {
                     return Task::none();
@@ -2607,6 +2642,7 @@ impl cosmic::Application for App {
             station: None,
             show_queue: false,
             window_width: 1100.0,
+            col_drag: None,
             vol_open: false,
             hide_video_queue: false,
             scan_wanted: false,
@@ -2747,6 +2783,10 @@ impl cosmic::Application for App {
             subs.push(cosmic::iced::event::listen_with(key_message));
             subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(500)).map(|_| Message::Tick));
         }
+        // a song list column edge follows the pointer until it is let go
+        if self.col_drag.is_some() {
+            subs.push(cosmic::iced::event::listen_with(column_drag_message));
+        }
         // the Now Playing lines only tick while one of them is wider than the bar
         if !self.video_on && (self.playing.is_some() || self.station.is_some()) && self.marquee_overflow.iter().any(|o| *o > 0.0) {
             subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(50)).map(|_| Message::MarqueeTick));
@@ -2760,10 +2800,12 @@ impl cosmic::Application for App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        let before: Vec<String> = self.messages().cloned().collect();
+        // all of them, not only the shown one: a new notice behind an engine
+        // problem still sounds
+        let before: Vec<String> = self.all_messages().cloned().collect();
         let mut task = self.handle(message);
         // a new notice or error sounds a cue; the text itself waits in the status bar
-        if has_new_message(&before, self.messages()) {
+        if has_new_message(&before, self.all_messages()) {
             lapin_ux_core::sound::play(MESSAGE_SOUND);
         }
         // a dropped station is tried again after a pause
@@ -3002,6 +3044,15 @@ fn key_message(event: cosmic::iced::Event, status: cosmic::iced::event::Status, 
     match event {
         Event::Mouse(mouse::Event::CursorMoved { .. }) => Some(Message::Activity),
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) if status == cosmic::iced::event::Status::Ignored => Some(key_to_message(&key, modifiers.is_empty())),
+        _ => None,
+    }
+}
+
+fn column_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event::Status, _id: cosmic::iced::window::Id) -> Option<Message> {
+    use cosmic::iced::{Event, mouse};
+    match event {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::ColumnMove(position.x)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left) | mouse::Event::CursorLeft) => Some(Message::ColumnDrop),
         _ => None,
     }
 }
