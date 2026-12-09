@@ -140,6 +140,8 @@ const QUEUE_LEAST: f32 = 200.0;
 const QUEUE_MOST: f32 = 640.0;
 /// The grab strip on the queue's left edge.
 const QUEUE_EDGE: f32 = 8.0;
+/// What file managers and browsers offer when files or links are dragged.
+const DROP_MIME: &str = "text/uri-list";
 /// The output device list under the headphones button, and how far its right
 /// edge sits from the window's: the bar's padding, the queue button and the
 /// gap between them.
@@ -292,7 +294,7 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
+        if b[i] == b'%' && i + 3 <= b.len() {
             if let (Some(h), Some(l)) = ((b[i + 1] as char).to_digit(16), (b[i + 2] as char).to_digit(16)) {
                 out.push((h * 16 + l) as u8);
                 i += 3;
@@ -316,6 +318,17 @@ fn open_target(arg: &str) -> String {
         }
         None => arg.to_string(),
     }
+}
+
+/// The addresses in a `text/uri-list` drop, as `open_target` would take them:
+/// one per line, with `#` comment lines and blank lines left out.
+fn dropped_targets(data: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(data)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(open_target)
+        .collect()
 }
 
 /// Expand a leading `~` or `~/` only, never `~name`.
@@ -478,6 +491,8 @@ enum Message {
     QueueGrab,
     /// Tags and lengths read for files in the queue: path and what was found.
     QueueRead(Vec<(String, tags::Tags)>),
+    /// Files or addresses dropped on the window, with where across they landed.
+    Dropped(f32, Vec<u8>),
     /// A press outside the output device list.
     CloseDevices,
     /// The pointer moved over the picture.
@@ -2200,6 +2215,38 @@ impl App {
     }
 
     /// How wide the queue is, kept within its limits for this window.
+    /// Whether the queue is on screen at the window's right edge.
+    fn queue_on_screen(&self) -> bool {
+        !self.mini && !(self.fullscreen && self.video_on) && (self.show_queue || self.inline_queue())
+    }
+
+    /// Plays what was dropped on the window, or adds it to the queue when it
+    /// landed on the queue.
+    fn dropped(&mut self, x: f32, data: &[u8]) {
+        let mut items = Vec::new();
+        for target in dropped_targets(data) {
+            if library::valid_stream_url(&target) {
+                items.push(Item::new(target.clone(), String::new(), target, Kind::Audio));
+                continue;
+            }
+            let path = PathBuf::from(&target);
+            if path.is_dir() {
+                items.extend(library::scan(&path).iter().map(Item::from));
+            } else if let Some(kind) = library::kind_of(&path).filter(|_| path.is_file()) {
+                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                items.push(Item::new(title, String::new(), target, kind));
+            }
+        }
+        if items.is_empty() {
+            self.notice = Some("Nothing that was dropped can be played.".into());
+        } else if self.queue_on_screen() && x >= self.window_width - self.queue_width() {
+            self.queue_items(items, false);
+        } else {
+            self.station = None;
+            self.play_list(items, 0);
+        }
+    }
+
     fn queue_width(&self) -> f32 {
         f32::from(self.settings.queue_width).clamp(QUEUE_LEAST, self.queue_most())
     }
@@ -2412,6 +2459,7 @@ impl App {
             }
             Message::OpenSource(at) => self.open_source(at),
             Message::PlayRecent(path) => self.play_recent(&path),
+            Message::Dropped(x, data) => self.dropped(x, &data),
             Message::SelectAll => {
                 let songs = self.shown_songs();
                 self.selection = (!songs.is_empty()).then_some(songs);
@@ -3058,9 +3106,17 @@ impl cosmic::Application for App {
 
     fn view(&self) -> Element<'_, Message> {
         // the sizer is always there, so the page's widget state is kept
-        cosmic::iced::widget::stack![self.window_page(), sizer::sizer(self.pending_size, Message::WindowSized)]
+        let page = cosmic::iced::widget::stack![self.window_page(), sizer::sizer(self.pending_size, Message::WindowSized)]
             .width(Length::Fill)
-            .height(Length::Fill)
+            .height(Length::Fill);
+        // Files dropped anywhere play; dropped on the queue they join it. One
+        // target for the whole window: an outer target would win over one inside it.
+        // Always a copy, so the file manager never deletes what was dropped.
+        use cosmic::iced::clipboard::dnd::DndAction;
+        widget::dnd_destination(page, vec![DROP_MIME.into()])
+            .action(DndAction::Copy)
+            .preferred_action(DndAction::Copy)
+            .on_finish(|_, data, _, x, _| Message::Dropped(x as f32, data))
             .into()
     }
 }
@@ -3312,6 +3368,12 @@ fn notice_for_next_item(notice: Option<String>, mini: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_lists_its_paths_and_addresses() {
+        let data = b"# from a file manager\r\nfile:///home/me/My%20Song.mp3\r\n\r\nhttps://example.com/stream\r\nfile:///tmp/100%25\n";
+        assert_eq!(dropped_targets(data), ["/home/me/My Song.mp3", "https://example.com/stream", "/tmp/100%"]);
+    }
 
     #[test]
     fn a_notice_is_kept_through_track_changes_only_in_the_mini_player() {

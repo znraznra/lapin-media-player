@@ -18,7 +18,7 @@ The one open item (always on top) is in the [roadmap](ROADMAP.md).
 
 ## Privacy rule
 
-Nothing leaves the computer until the user asks. Playing a station, typing a web address into Open, searching or updating the station directory, and adding or saving a station that has a logo are the only actions that reach the network. The player stores its data only in its own folder, `~/.config/dev.lapinux.MediaPlayer`.
+Nothing leaves the computer until the user asks. Playing a station, typing a web address into Open or dropping a web link on the window, searching or updating the station directory, and adding or saving a station that has a logo are the only actions that reach the network. The player stores its data only in its own folder, `~/.config/dev.lapinux.MediaPlayer`.
 
 ## Files the player writes
 
