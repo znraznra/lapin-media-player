@@ -1463,6 +1463,10 @@ impl App {
     }
 
     fn submit_ask(&mut self) {
+        // an empty answer keeps the window open, its field still waiting
+        if self.ask.as_ref().is_none_or(|(_, value)| value.trim().is_empty()) {
+            return;
+        }
         let Some((kind, value)) = self.ask.take() else { return };
         self.apply_ask(kind, value.trim().to_string());
     }
@@ -3395,6 +3399,10 @@ mod tests {
         let (id, title) = app.popups[Popup::Ask.index()].clone().expect("prompt window");
         assert_eq!(title, "New playlist");
         let _ = app.popup_view(Popup::Ask);
+        // OK waits for a name: an empty answer leaves the window open
+        let _ = app.handle(Message::AskInput("  ".into()));
+        let _ = app.handle(Message::AskSubmit);
+        assert!(app.ask.is_some());
         // the window manager closing it cancels the prompt, and the mini player stays
         let _ = app.handle(cosmic::Application::on_close_requested(&app, id).expect("its own window"));
         assert!(app.ask.is_none() && app.adding.is_none() && app.mini);
@@ -3405,6 +3413,33 @@ mod tests {
         app.window_width = NARROW_WIDTH - 1.0;
         app.selection = Some(vec![song]);
         let _ = cosmic::Application::view(&app);
+    }
+
+    #[test]
+    fn properties_tabs_stay_on_the_same_item() {
+        use popup::Popup;
+        let mut app = app(Vec::new());
+        let file = Item::new("One".into(), String::new(), "/music/one.mp3".into(), Kind::Audio);
+        app.panel = Some(info::Panel::Properties { item: file, rows: vec![("Size".into(), "1 KB".into())], loading: false });
+        let _ = app.sync_popups();
+        let _ = app.popup_view(Popup::Info);
+        let _ = app.handle(Message::Info(info::Msg::TagsTab));
+        assert!(matches!(app.panel, Some(info::Panel::Tags(_))));
+        let _ = app.popup_view(Popup::Info);
+        // the tab that is already open does nothing
+        let _ = app.handle(Message::Info(info::Msg::TagsTab));
+        assert!(matches!(app.panel, Some(info::Panel::Tags(_))));
+        // Cancel goes back to Properties for the same file
+        let _ = app.handle(Message::Info(info::Msg::PropertiesTab));
+        assert!(matches!(&app.panel, Some(info::Panel::Properties { item, .. }) if item.target == "/music/one.mp3"));
+        // a station has no tags to edit
+        let station = Item::new("Radio".into(), String::new(), "https://example.com/live".into(), Kind::Audio);
+        app.panel = Some(info::Panel::Properties { item: station, rows: Vec::new(), loading: false });
+        let _ = app.popup_view(Popup::Info);
+        let _ = app.handle(Message::Info(info::Msg::TagsTab));
+        assert!(matches!(app.panel, Some(info::Panel::Properties { .. })));
+        let _ = app.handle(Message::Info(info::Msg::Close));
+        assert!(app.panel.is_none());
     }
 
     #[test]

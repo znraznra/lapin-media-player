@@ -278,24 +278,35 @@ pub enum Cover {
 
 #[derive(Debug, Clone)]
 pub struct Editor {
+    /// What the window is about, so the tabs stay on it.
+    item: Item,
     path: PathBuf,
     /// None until the file has been read.
     original: Option<Fields>,
     fields: Fields,
     picture: String,
     remove: bool,
+    /// The file dialog could not open, so the picture's path is typed in.
+    typing: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum Panel {
-    Properties { title: String, rows: Vec<(String, String)>, loading: bool },
+    Properties { item: Item, rows: Vec<(String, String)>, loading: bool },
     Tags(Editor),
 }
 
 #[derive(Debug, Clone)]
 pub enum Msg {
+    /// Properties for what is chosen or playing, from a menu.
     Show,
+    /// The tag editor for what is chosen or playing, from a menu.
     Edit,
+    /// The Properties tab, for the item already in the window. Cancel in the
+    /// tag editor goes back to it too.
+    PropertiesTab,
+    /// The tag editor's tab, for the item already in the window.
+    TagsTab,
     Loaded(u64, Result<Vec<(String, String)>, String>),
     Editing(u64, Result<Fields, String>),
     Field(Field, String),
@@ -313,6 +324,11 @@ pub enum Msg {
 
 fn extension(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// Whether the tag editor can open for this item: a file of a kind it writes.
+fn tags_editable(item: &Item) -> bool {
+    !item.stream && EDITABLE.contains(&extension(Path::new(&item.target)).as_str())
 }
 
 fn read_properties(path: &Path) -> Result<Vec<(String, String)>, String> {
@@ -507,7 +523,15 @@ impl App {
     }
 
     pub(super) fn can_edit_tags(&self) -> bool {
-        self.info_item().is_some_and(|i| !i.stream && EDITABLE.contains(&extension(Path::new(&i.target)).as_str()))
+        self.info_item().is_some_and(|i| tags_editable(&i))
+    }
+
+    /// The item the Properties window is about.
+    fn panel_item(&self) -> Option<Item> {
+        match self.panel.as_ref()? {
+            Panel::Properties { item, .. } => Some(item.clone()),
+            Panel::Tags(editor) => Some(editor.item.clone()),
+        }
     }
 
     pub(super) fn note_stat(&mut self, video: bool, name: String, text: String) {
@@ -529,8 +553,24 @@ impl App {
 
     pub(super) fn info_msg(&mut self, message: Msg) -> Task<Message> {
         match message {
-            Msg::Show => return self.show_properties(),
-            Msg::Edit => return self.edit_tags(),
+            Msg::Show => {
+                let Some(item) = self.pick_info_item() else { return Task::none() };
+                return self.show_properties(item);
+            }
+            Msg::Edit => {
+                let Some(item) = self.pick_info_item() else { return Task::none() };
+                return self.edit_tags(item);
+            }
+            Msg::PropertiesTab => {
+                if let Some(item) = self.panel_item().filter(|_| matches!(self.panel, Some(Panel::Tags(_)))) {
+                    return self.show_properties(item);
+                }
+            }
+            Msg::TagsTab => {
+                if let Some(item) = self.panel_item().filter(|_| matches!(self.panel, Some(Panel::Properties { .. }))) {
+                    return self.edit_tags(item);
+                }
+            }
             Msg::Loaded(seq, result) => {
                 if seq == self.info_seq {
                     if let Some(Panel::Properties { rows, loading, .. }) = &mut self.panel {
@@ -585,7 +625,10 @@ impl App {
                                 editor.remove = false;
                             }
                             Ok(None) => {}
-                            Err(_) => self.notice = Some("The file dialog could not open, so type the picture's path instead.".to_string()),
+                            Err(_) => {
+                                editor.typing = true;
+                                self.notice = Some("The file dialog could not open, so type the picture's path instead.".to_string());
+                            }
                         }
                     }
                 }
@@ -601,11 +644,15 @@ impl App {
                 self.saving = false;
                 match result {
                     Ok(()) => {
-                        if seq == self.info_seq {
-                            self.panel = None;
-                        }
                         self.notice = Some("The tags were saved.".to_string());
-                        return self.start_scan();
+                        let scan = self.start_scan();
+                        // back to Properties, read again, unless the window has moved on
+                        if seq == self.info_seq {
+                            if let Some(item) = self.panel_item() {
+                                return Task::batch([self.show_properties(item), scan]);
+                            }
+                        }
+                        return scan;
                     }
                     Err(why) => self.notice = Some(why),
                 }
@@ -626,10 +673,8 @@ impl App {
         item
     }
 
-    fn show_properties(&mut self) -> Task<Message> {
-        let Some(item) = self.pick_info_item() else { return Task::none() };
+    fn show_properties(&mut self, item: Item) -> Task<Message> {
         self.info_seq += 1;
-        let title = item.title.clone();
         if item.stream {
             let mut rows = vec![("Address".to_string(), clean(&item.target)), ("Title".to_string(), clean(&item.title))];
             let mut add = |label: &str, value: &str| {
@@ -646,23 +691,22 @@ impl App {
                 }
                 rows.extend(self.stat_rows().into_iter().map(|(label, value)| (label.to_string(), value)));
             }
-            self.panel = Some(Panel::Properties { title, rows, loading: false });
+            self.panel = Some(Panel::Properties { item, rows, loading: false });
             return Task::none();
         }
-        self.panel = Some(Panel::Properties { title, rows: Vec::new(), loading: true });
-        let (seq, path) = (self.info_seq, PathBuf::from(item.target));
+        let (seq, path) = (self.info_seq, PathBuf::from(&item.target));
+        self.panel = Some(Panel::Properties { item, rows: Vec::new(), loading: true });
         app_task(async move { Msg::Loaded(seq, blocking(move || read_properties(&path)).await) })
     }
 
-    fn edit_tags(&mut self) -> Task<Message> {
-        let Some(item) = self.pick_info_item() else { return Task::none() };
+    fn edit_tags(&mut self, item: Item) -> Task<Message> {
         let path = PathBuf::from(&item.target);
-        if item.stream || !EDITABLE.contains(&extension(&path).as_str()) {
+        if !tags_editable(&item) {
             self.notice = Some("Tags can be edited in MP3, M4A, FLAC, Ogg and Opus files.".to_string());
             return Task::none();
         }
         self.info_seq += 1;
-        self.panel = Some(Panel::Tags(Editor { path: path.clone(), original: None, fields: Default::default(), picture: String::new(), remove: false }));
+        self.panel = Some(Panel::Tags(Editor { item, path: path.clone(), original: None, fields: Default::default(), picture: String::new(), remove: false, typing: false }));
         let seq = self.info_seq;
         app_task(async move { Msg::Editing(seq, blocking(move || read_fields(&path)).await) })
     }
@@ -731,56 +775,123 @@ impl App {
     /// The window's title: Properties or the tag editor, and which file.
     pub(super) fn info_title(&self) -> Option<String> {
         let (name, title) = match self.panel.as_ref()? {
-            Panel::Properties { title, .. } => ("Properties", clean(title)),
+            Panel::Properties { item, .. } => ("Properties", clean(&item.title)),
             Panel::Tags(editor) => ("Tags and cover art", editor.path.file_name().map(|n| clean(&n.to_string_lossy())).unwrap_or_default()),
         };
         Some(if title.is_empty() { name.to_string() } else { format!("{name}: {title}") })
     }
 
-    /// Properties or the tag editor, in a window of one size. The lines
-    /// scroll; Save stays at the bottom.
+    /// Properties or the tag editor, in a window of one size: the two tabs,
+    /// the lines in a box that scrolls, and the buttons at the bottom.
     pub(super) fn info_body(&self) -> Element<'_, Message> {
         let Some(panel) = self.panel.as_ref() else { return widget::Space::new().into() };
-        fn line<'a>(label: String, value: Element<'a, Message>) -> Element<'a, Message> {
-            row::with_capacity(2).spacing(8).align_y(Alignment::Center).push(text::body(label).width(Length::Fixed(180.0))).push(value).into()
+        let Some(item) = self.panel_item() else { return widget::Space::new().into() };
+        let editable = tags_editable(&item);
+        let on_tags = matches!(panel, Panel::Tags(_));
+
+        let tab = |label: &'static str, open: bool, press: Option<Msg>| {
+            button::custom(text::body(label)).padding([6, 10]).on_press_maybe(press.map(Message::Info)).class(palette::tab(open))
+        };
+        let tabs = row::with_capacity(2)
+            .spacing(4)
+            .push(tab("Properties", !on_tags, Some(Msg::PropertiesTab)))
+            .push(tab("Tags and cover art", on_tags, editable.then_some(Msg::TagsTab)));
+        let tabs = lapin_ux_ui::a11y::group("Tabs", tabs);
+
+        // one label and its value, on a band that alternates with the next
+        fn line<'a>(i: usize, label: String, value: Element<'a, Message>) -> Element<'a, Message> {
+            let label = text::body(label).width(Length::Fixed(180.0)).class(cosmic::theme::Text::Color(palette::dim()));
+            container(row::with_capacity(2).spacing(12).align_y(Alignment::Center).push(label).push(value))
+                .padding([7, 14])
+                .width(Length::Fill)
+                .class(palette::stripe(i % 2 == 0))
+                .into()
         }
-        let mut body = column::with_capacity(16).spacing(6);
-        let mut save = None;
+        let reading = || -> Element<'static, Message> { container(text::body("Reading the file...")).padding([7, 14]).into() };
+
+        let mut lines = column::with_capacity(16);
+        let footer;
         match panel {
             Panel::Properties { rows, loading, .. } => {
                 if *loading {
-                    body = body.push(text::body("Reading the file..."));
+                    lines = lines.push(reading());
                 }
-                for (key, value) in rows {
-                    body = body.push(line(key.clone(), text::body(value.clone()).width(Length::Fill).into()));
+                for (i, (key, value)) in rows.iter().enumerate() {
+                    lines = lines.push(line(i, key.clone(), text::body(value.clone()).width(Length::Fill).ellipsize(pages::ONE_LINE).into()));
                 }
+                footer = row::with_capacity(3)
+                    .spacing(8)
+                    .push(palette::plain("Edit tags...").on_press_maybe(editable.then_some(Message::Info(Msg::TagsTab))))
+                    .push(widget::Space::new().width(Length::Fill))
+                    .push(palette::plain("Close").on_press(Message::Info(Msg::Close)));
             }
-            Panel::Tags(editor) if editor.original.is_none() => body = body.push(text::body("Reading the file...")),
             Panel::Tags(editor) => {
-                for (i, field) in Field::ALL.into_iter().enumerate() {
-                    let input = text_input::text_input(field.label(), &editor.fields[i]).on_input(move |v| Message::Info(Msg::Field(field, v))).width(Length::Fill);
-                    body = body.push(line(field.label().to_string(), input.into()));
-                }
-                if COVERS.contains(&extension(&editor.path).as_str()) {
-                    if editor.remove {
-                        let keep = button::text("Keep it").on_press(Message::Info(Msg::RemoveCover(false)));
-                        body = body.push(line("Cover".to_string(), row::with_capacity(2).spacing(8).align_y(Alignment::Center).push(text::body("The cover picture will be removed.")).push(keep).into()));
-                    } else {
-                        let input = text_input::text_input("Picture file", &editor.picture).on_input(|v| Message::Info(Msg::Picture(v))).width(Length::Fill);
-                        let choose = button::standard("Choose...").on_press(Message::Info(Msg::ChooseCover));
-                        let remove = button::text("Remove cover").on_press(Message::Info(Msg::RemoveCover(true)));
-                        body = body.push(line("New cover picture".to_string(), row::with_capacity(3).spacing(8).align_y(Alignment::Center).push(input).push(choose).push(remove).into()));
+                if editor.original.is_none() {
+                    lines = lines.push(reading());
+                } else {
+                    let mut i = 0;
+                    if COVERS.contains(&extension(&editor.path).as_str()) {
+                        lines = lines.push(self.cover_line(editor));
+                        i += 1;
                     }
-                    body = body.push(text::caption("A picture file in the same folder is still shown instead of the one inside the file."));
+                    for (n, field) in Field::ALL.into_iter().enumerate() {
+                        let input = text_input::text_input("", &editor.fields[n]).on_input(move |v| Message::Info(Msg::Field(field, v))).width(Length::Fill);
+                        lines = lines.push(line(i, field.label().to_string(), input.into()));
+                        i += 1;
+                    }
                 }
-                save = Some(button::suggested(if self.saving { "Saving..." } else { "Save" }).on_press_maybe((!self.saving).then_some(Message::Info(Msg::Save))));
+                let ready = editor.original.is_some() && !self.saving;
+                footer = row::with_capacity(3)
+                    .spacing(8)
+                    .push(widget::Space::new().width(Length::Fill))
+                    .push(palette::plain("Cancel").on_press(Message::Info(Msg::PropertiesTab)))
+                    .push(palette::primary(if self.saving { "Saving..." } else { "Save" }).on_press_maybe(ready.then_some(Message::Info(Msg::Save))));
             }
         }
-        let mut page = column::with_capacity(2).spacing(10).padding([12, 16]).push(scrollable(container(body).padding([0, 12, 0, 0])).height(Length::Fill));
-        if let Some(save) = save {
-            page = page.push(row::with_capacity(2).push(widget::space::horizontal()).push(save));
+        let lines = container(scrollable(container(lines).padding([6, 0]))).width(Length::Fill).height(Length::Fill).class(palette::boxed());
+        column::with_capacity(3).spacing(10).padding([12, 16]).push(tabs).push(lines).push(footer).into()
+    }
+
+    /// The tag editor's first line: the cover as it will be, and the buttons
+    /// that change it.
+    fn cover_line<'a>(&self, editor: &'a Editor) -> Element<'a, Message> {
+        const TILE: f32 = 64.0;
+        let placeholder = |seed: &str, label: &'static str| -> Element<'static, Message> {
+            container(text::body(label).size(11)).center(Length::Fixed(TILE)).class(palette::cover(seed, 4.0)).into()
+        };
+        let picked = editor.picture.trim();
+        let in_folder = editor.path.parent().filter(|_| self.settings.show_covers).and_then(|d| self.covers.get(d)).cloned();
+        let tile: Element<'static, Message> = if editor.remove {
+            placeholder("", "No cover")
+        } else if !picked.is_empty() && Path::new(picked).is_file() {
+            widget::image(widget::image::Handle::from_path(picked)).width(Length::Fixed(TILE)).height(Length::Fixed(TILE)).border_radius([4.0; 4]).into()
+        } else if let Some(handle) = in_folder {
+            widget::image(handle).width(Length::Fixed(TILE)).height(Length::Fixed(TILE)).border_radius([4.0; 4]).into()
+        } else {
+            placeholder(&editor.item.title, "Cover")
+        };
+        let tile = lapin_ux_ui::a11y::hidden(tile);
+
+        let mut buttons = row::with_capacity(2).spacing(8).align_y(Alignment::Center);
+        let mut side = column::with_capacity(3).spacing(6);
+        if editor.remove {
+            side = side.push(text::body("The cover picture will be removed."));
+            buttons = buttons.push(palette::plain("Keep it").on_press(Message::Info(Msg::RemoveCover(false))));
+        } else {
+            buttons = buttons
+                .push(palette::plain("Set cover...").on_press(Message::Info(Msg::ChooseCover)))
+                .push(palette::plain("Remove").on_press(Message::Info(Msg::RemoveCover(true))));
         }
-        page.into()
+        side = side.push(buttons);
+        if editor.typing && !editor.remove {
+            side = side.push(text_input::text_input("Picture file", &editor.picture).on_input(|v| Message::Info(Msg::Picture(v))).width(Length::Fill));
+        }
+        side = side.push(palette::caption("A picture file in the same folder is still shown instead of the one inside the file."));
+        container(row::with_capacity(2).spacing(12).align_y(Alignment::Center).push(tile).push(side.width(Length::Fill)))
+            .padding([8, 14])
+            .width(Length::Fill)
+            .class(palette::stripe(true))
+            .into()
     }
 }
 

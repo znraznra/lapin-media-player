@@ -153,23 +153,37 @@ impl App {
     fn ask_body(&self) -> Element<'_, Message> {
         let Some((kind, value)) = &self.ask else { return widget::Space::new().into() };
         let input = text_input::text_input("", value).id(ask_input_id()).on_input(Message::AskInput).on_submit(|_| Message::AskSubmit).width(Length::Fill);
+        // nothing typed yet: OK waits, and Enter leaves the field as it is
+        let answered = !value.trim().is_empty();
         let buttons = row::with_capacity(3)
             .spacing(8)
             .push(widget::Space::new().width(Length::Fill))
             .push(crate::palette::plain("Cancel").on_press(Message::AskCancel))
-            .push(crate::palette::primary("OK").on_press(Message::AskSubmit));
-        column::with_capacity(3).spacing(10).padding([14, 16]).push(text::body(kind.label())).push(input).push(buttons).into()
+            .push(crate::palette::primary("OK").on_press_maybe(answered.then_some(Message::AskSubmit)));
+        column::with_capacity(4)
+            .spacing(10)
+            .padding([14, 16])
+            .push(text::body(kind.label()))
+            .push(input)
+            .push(widget::Space::new().height(Length::Fill))
+            .push(buttons)
+            .into()
     }
 
     fn add_body(&self) -> Element<'_, Message> {
         let Some(songs) = &self.adding else { return widget::Space::new().into() };
-        let mut lists = column::with_capacity(self.playlists.lists.len().max(1)).spacing(4);
+        let mut lists = column::with_capacity(self.playlists.lists.len().max(1)).spacing(4).padding(4);
         if self.playlists.lists.is_empty() {
-            lists = lists.push(palette::caption("There are no playlists yet."));
+            lists = lists.push(container(palette::caption("There are no playlists yet.")).padding([8, 10]));
         }
         for p in &self.playlists.lists {
-            lists = lists.push(crate::palette::plain(p.name.clone()).on_press(Message::AddTo(p.id)).width(Length::Fill));
+            let name = text::body(p.name.clone()).width(Length::Fill).ellipsize(pages::ONE_LINE);
+            let count = palette::caption(pages::plural(p.songs.len(), "song"));
+            let line = row::with_capacity(2).spacing(8).align_y(Alignment::Center).push(name).push(count);
+            let choice = button::custom(line).padding([8, 10]).width(Length::Fill).on_press(Message::AddTo(p.id)).class(palette::choice());
+            lists = lists.push(choice);
         }
+        let lists = container(scrollable(lists)).width(Length::Fill).height(Length::Fill).class(palette::boxed());
         let buttons = row::with_capacity(3)
             .spacing(8)
             .push(crate::palette::plain("New playlist...").on_press(Message::AddToNew))
@@ -179,7 +193,7 @@ impl App {
             .spacing(10)
             .padding([14, 16])
             .push(text::body(format!("Add {} to:", pages::plural(songs.len(), "song"))))
-            .push(scrollable(lists).height(Length::Fill))
+            .push(lists)
             .push(buttons)
             .into()
     }
