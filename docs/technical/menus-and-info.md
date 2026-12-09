@@ -36,6 +36,8 @@ Opening one leaves full screen so it stays in sight; the mini player stays as it
 
 With songs selected, the selection bar is a footer at the bottom of the window, just above the status bar.
 
+A click on a track row picks that row alone; Ctrl-click adds or removes a row, and Shift-click takes the rows from the last pick to this one. A right click on a row opens the Track menu at the pointer for the selection. A right click on a row outside the selection selects only that row first. The menu has Play and Add to queue. Tags and cover art and Show in Explorer appear only for one local file, and Remove from playlist appears only when a playlist is open.
+
 ## Properties, statistics and tags
 
 All three are in `info.rs`. They act on the one selected item, or on what's playing when nothing is selected.
