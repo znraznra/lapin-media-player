@@ -2,10 +2,15 @@ name: CodeRabbit badge
 
 # Counts every review CodeRabbit has left in this repository and writes the
 # number to coderabbit.json on the `badges` branch, which the README badge reads.
-# It never touches main or any other branch.
+# It never touches main or any other branch, and runs no code from pull requests.
+#
+# It runs after every CodeRabbit review, through "CodeRabbit review seen". That
+# step is needed because a review on a pull request from a fork only gets a
+# read-only token, while this follow-up run gets write access to `badges`.
 on:
-  pull_request_review:
-    types: [submitted]
+  workflow_run:
+    workflows: ["CodeRabbit review seen"]
+    types: [completed]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -21,10 +26,10 @@ concurrency:
 jobs:
   count:
     name: Count CodeRabbit reviews
-    # A pull request from a fork gets a read-only token, so leave those to the daily run.
+    # Skip reviews by anyone else: "CodeRabbit review seen" skips its job for those.
     if: >-
-      github.event_name != 'pull_request_review' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Count reviews
