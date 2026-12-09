@@ -363,6 +363,26 @@ fn items_for_targets(targets: Vec<String>) -> Vec<Item> {
     items
 }
 
+/// Each playlist file (.m3u, .m3u8, .pls) replaced by the targets it lists, read
+/// the way the playlist import reads them. Other targets pass through, and a
+/// playlist that cannot be read is left as it is, so it is then not played.
+fn expand_playlists(targets: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for target in targets {
+        let path = Path::new(&target);
+        let playlist = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "m3u" | "m3u8" | "pls"));
+        let text = if playlist { std::fs::read_to_string(path).ok() } else { None };
+        match text {
+            Some(text) => out.extend(library::parse_playlist(&text, path.parent().unwrap_or(Path::new("/")))),
+            None => out.push(target),
+        }
+    }
+    out
+}
+
 /// The launch arguments as the running copy should see them. A path is made
 /// absolute here, since the running copy has its own working folder.
 fn launch_path(target: String) -> String {
@@ -545,6 +565,8 @@ enum Message {
     QueueRead(Vec<(String, tags::Tags)>),
     /// Files or addresses dropped on the window, with where across they landed.
     Dropped(f32, Vec<u8>),
+    /// Files a second launch handed over: the running window plays them.
+    Forwarded(Vec<String>),
     /// A press outside the output device list.
     CloseDevices,
     /// The pointer moved over the picture.
@@ -2272,6 +2294,20 @@ impl App {
         !self.mini && !(self.fullscreen && self.video_on) && (self.show_queue || self.inline_queue())
     }
 
+    /// Plays the files a second launch handed over. They replace the queue, so
+    /// startup files still waiting to load must not join it later. A launch
+    /// that names nothing playable changes nothing.
+    fn forwarded(&mut self, targets: Vec<String>) {
+        let items = items_for_targets(expand_playlists(targets.iter().map(|a| open_target(a)).collect()));
+        if items.is_empty() {
+            self.notice = Some("Nothing that was opened can be played.".into());
+            return;
+        }
+        self.start.clear();
+        self.station = None;
+        self.play_list(items, 0);
+    }
+
     /// Plays what was dropped on the window, or adds it to the queue when it
     /// landed on the queue.
     fn dropped(&mut self, x: f32, data: &[u8]) {
@@ -2499,6 +2535,7 @@ impl App {
             Message::OpenSource(at) => self.open_source(at),
             Message::PlayRecent(path) => self.play_recent(&path),
             Message::Dropped(x, data) => self.dropped(x, &data),
+            Message::Forwarded(targets) => self.forwarded(targets),
             Message::SelectAll => {
                 let songs = self.shown_songs();
                 self.selection = (!songs.is_empty()).then_some(songs);
@@ -2896,20 +2933,12 @@ impl cosmic::Application for App {
     const APP_ID: &'static str = APP_ID;
 
     fn dbus_activation(&mut self, msg: cosmic::dbus_activation::Message) -> Task<Message> {
-        // The window is brought forward by libcosmic; files from a second
-        // launch are played here, as if they had been dropped on the window.
-        if let cosmic::dbus_activation::Details::ActivateAction { action, args } = msg.msg
-            && action == OPEN_ACTION
-        {
-            let items = items_for_targets(args.iter().map(|a| open_target(a)).collect());
-            if items.is_empty() {
-                self.notice = Some("Nothing that was opened can be played.".into());
-            } else {
-                self.station = None;
-                self.play_list(items, 0);
-            }
+        // The window is brought forward by libcosmic. Files from a second launch
+        // go through `update` like a drop, so their notice and cue are handled there.
+        match msg.msg {
+            cosmic::dbus_activation::Details::ActivateAction { action, args } if action == OPEN_ACTION => Task::done(cosmic::Action::App(Message::Forwarded(args))),
+            _ => Task::none(),
         }
-        Task::none()
     }
 
     fn core(&self) -> &Core {
