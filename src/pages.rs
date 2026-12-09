@@ -441,9 +441,10 @@ impl App {
             let key = t.path.to_string_lossy().into_owned();
             let fav = self.favourites.contains(&key);
             let target = items[i].target.clone();
-            let chosen = self.picked.as_deref() == Some(target.as_str());
-            let play = button::custom(container(content).clip(true)).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(target, items.clone(), i));
-            let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some(items[i].clone()))).on_exit(Message::HoverItem(None));
+            let pick = format!("tracks:{i}:{target}");
+            let chosen = self.picked.as_deref() == Some(pick.as_str());
+            let play = button::custom(container(content).clip(true)).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(pick, items.clone(), i));
+            let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some(items[i].clone()))).on_exit(Message::LeaveItem(target));
             let star = button::icon(crate::icons::get(if fav { "starred-symbolic" } else { "non-starred-symbolic" }))
                 .name(if fav { "Remove from favourites" } else { "Add to favourites" })
                 .on_press(Message::ToggleFavourite(key));
@@ -775,9 +776,10 @@ impl App {
                     .push(text::body(song.title.clone()).width(Length::FillPortion(3)))
                     .push(text::caption(song.artist.clone()).width(Length::FillPortion(2)));
                 let target = items[i].target.clone();
-                let chosen = self.picked.as_deref() == Some(target.as_str());
-                let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(target, items.clone(), i));
-                let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some(items[i].clone()))).on_exit(Message::HoverItem(None));
+                let key = format!("playlist:{id}:{i}:{target}");
+                let chosen = self.picked.as_deref() == Some(key.as_str());
+                let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(key, items.clone(), i));
+                let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some(items[i].clone()))).on_exit(Message::LeaveItem(target));
                 let up = button::icon(crate::icons::get("go-up-symbolic")).name("Move up").on_press_maybe((i > 0).then_some(Message::MoveSong(id, i, true)));
                 let down = button::icon(crate::icons::get("go-down-symbolic")).name("Move down").on_press_maybe((i < last).then_some(Message::MoveSong(id, i, false)));
                 let remove = button::icon(crate::icons::get("list-remove-symbolic")).name("Remove from playlist").on_press(Message::RemoveSong(id, i));

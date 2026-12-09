@@ -449,6 +449,10 @@ enum Message {
     PickItem(String, std::sync::Arc<Vec<Item>>, usize),
     /// The pointer came onto or left a track row, so a drag can start from it.
     HoverItem(Option<Item>),
+    /// The pointer left a track row: hover is cleared only if it is still on that row.
+    LeaveItem(String),
+    /// The pointer came into or left the queue.
+    QueueHover(bool),
     /// Pointer moved, left button pressed or let go, while a row is under the
     /// pointer or a drag is on.
     TrackMove(Point),
@@ -580,6 +584,7 @@ struct App {
     hover_item: Option<Item>,
     track_drag: Option<TrackDrag>,
     cursor: Point,
+    queue_hover: bool,
     /// What the queue shows for each file, by path: title, artist and length in
     /// seconds. Taken from the library, or read once from a file outside it.
     queue_info: std::collections::HashMap<String, (String, String, u32)>,
@@ -2230,7 +2235,7 @@ impl App {
             if seconds > 0.0 {
                 line = line.push(palette::caption(fmt_time(seconds)));
             }
-            let key = it.target.clone();
+            let key = format!("queue:{i}:{}", it.target);
             let chosen = self.picked.as_deref() == Some(key.as_str());
             col = col.push(button::custom(line).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), chosen)).on_press(Message::PickItem(key, queue.clone(), i)));
         }
@@ -2238,7 +2243,8 @@ impl App {
         let edge = container(palette::vline()).width(Length::Fixed(QUEUE_EDGE)).height(Length::Fill);
         let edge = lapin_ux_ui::a11y::hidden(widget::mouse_area(edge).interaction(cosmic::iced::mouse::Interaction::ResizingHorizontally).on_press(Message::QueueGrab));
         let list = container(scrollable(col)).width(Length::Fill).height(Length::Fill).padding([8.0, 8.0, 8.0, 0.0]);
-        row::with_capacity(2).push(edge).push(list).width(Length::Fixed(self.queue_width())).height(Length::Fill).into()
+        let panel = row::with_capacity(2).push(edge).push(list).width(Length::Fixed(self.queue_width())).height(Length::Fill);
+        widget::mouse_area(panel).on_enter(Message::QueueHover(true)).on_exit(Message::QueueHover(false)).into()
     }
 
     /// How wide the queue is, kept within its limits for this window.
@@ -2728,6 +2734,12 @@ impl App {
                 }
             }
             Message::HoverItem(item) => self.hover_item = item,
+            Message::LeaveItem(target) => {
+                if self.hover_item.as_ref().is_some_and(|h| h.target == target) {
+                    self.hover_item = None;
+                }
+            }
+            Message::QueueHover(inside) => self.queue_hover = inside,
             Message::TrackMove(at) => {
                 self.cursor = at;
                 if let Some(drag) = &mut self.track_drag {
@@ -2744,8 +2756,16 @@ impl App {
             Message::TrackRelease => {
                 if let Some(drag) = self.track_drag.take() {
                     // dropped over the queue after moving: add it to the end
-                    if drag.moved && self.queue_on_screen() && self.cursor.x >= self.window_width - self.queue_width() {
-                        self.queue_items(vec![drag.item], false);
+                    if drag.moved && self.queue_on_screen() && self.queue_hover {
+                        if self.playing.is_none() && !self.queue.is_empty() {
+                            // idle with a queue left: keep it and start the track just added
+                            let at = self.queue.len();
+                            self.queue.push(drag.item);
+                            self.forget_preload();
+                            self.play_index(at);
+                        } else {
+                            self.queue_items(vec![drag.item], false);
+                        }
                     }
                 }
             }
@@ -2954,6 +2974,7 @@ impl cosmic::Application for App {
             hover_item: None,
             track_drag: None,
             cursor: Point::ORIGIN,
+            queue_hover: false,
             queue_info: std::collections::HashMap::new(),
             hide_video_queue: false,
             scan_wanted: false,
@@ -3392,6 +3413,8 @@ fn track_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event::
         Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::TrackMove(position)),
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Message::TrackPress),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::TrackRelease),
+        // rows may scroll under a still pointer without an enter, so the old hover is dropped
+        Event::Mouse(mouse::Event::WheelScrolled { .. }) => Some(Message::HoverItem(None)),
         _ => None,
     }
 }

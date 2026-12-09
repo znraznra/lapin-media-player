@@ -940,7 +940,7 @@ impl App {
         } else if let Some(handle) = in_folder {
             widget::image(handle).width(Length::Fixed(SIDE)).height(Length::Fixed(SIDE)).border_radius([6.0; 4]).into()
         } else {
-            placeholder(&editor.item.title, "No cover")
+            placeholder(&editor.item.title, "Preview unavailable")
         };
         let tile = lapin_ux_ui::a11y::hidden(tile);
 
