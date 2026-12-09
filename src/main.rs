@@ -759,7 +759,7 @@ impl App {
         // A station keeps its star and stream title whichever way it was reached
         // (queue, next, previous); anything else is not a station.
         self.station = if item.stream { self.stations.iter().position(|s| s.url == item.target) } else { None };
-        self.notice = None;
+        self.notice = notice_for_next_item(self.notice.take(), self.mini);
         self.now = Now { title: item.title.clone(), artist: item.artist.clone(), ..Default::default() };
         self.confirmed_pos = 0.0;
         self.awaiting_start = true;
@@ -1071,10 +1071,7 @@ impl App {
             }
             E::Loaded => {
                 self.awaiting_start = false;
-                // the mini player can't show a notice, so it waits for the full player
-                if !self.mini {
-                    self.notice = None;
-                }
+                self.notice = notice_for_next_item(self.notice.take(), self.mini);
                 self.fail_streak = 0;
                 self.station_loaded();
                 self.continue_where_left();
@@ -3097,9 +3094,29 @@ fn main() -> cosmic::iced::Result {
     )
 }
 
+/// What becomes of a notice when the next item starts or loads. The mini player
+/// can't show one, so there it waits for the full player, however many items
+/// go by first.
+fn notice_for_next_item(notice: Option<String>, mini: bool) -> Option<String> {
+    if mini { notice } else { None }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notice_is_kept_through_track_changes_only_in_the_mini_player() {
+        let notice = || Some("This station could not be played.".to_string());
+        // two items start and load in the mini player: still waiting
+        let mut kept = notice();
+        for _ in 0..4 {
+            kept = notice_for_next_item(kept, true);
+        }
+        assert_eq!(kept, notice());
+        assert_eq!(notice_for_next_item(notice(), false), None);
+        assert_eq!(notice_for_next_item(None, true), None);
+    }
 
     #[test]
     fn only_a_message_that_was_not_up_before_sounds_the_cue() {
