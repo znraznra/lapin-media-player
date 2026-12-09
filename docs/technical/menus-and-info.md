@@ -19,13 +19,29 @@ A right click on the video picture opens a second menu at the pointer with playb
 
 Show in Explorer asks the file manager (`org.freedesktop.FileManager1`) to select the file, and opens the folder with `xdg-open` when none answers.
 
+## Notices and errors
+
+Notices and errors are shown at the left of the status bar along the bottom of the window, never under the transport bar. While one is up, "Playing: …" moves to the right end of the status bar, and a long message wraps onto more lines. Each new message plays the `dialog-warning` sound, also one that comes while an engine problem stays shown in front of it, from the Lapin UX sound scheme (`lapin_ux_core::sound`), so no sound plays when the scheme is set to none or that event is silenced. The mini player has no status bar, so there only the sound plays, and the message is waiting in the full player: the next item starting doesn't clear it while the mini player is up. In full screen video a notice still shows over the picture.
+
+
+## Small windows
+
+Nothing opens between the transport bar and the page. A typed answer (an address, a path, a playlist name, a time), the "Add to playlist" chooser, Properties, Tags and cover art, and Statistics outside video each open in a small window of their own (`popup.rs`). Each has one fixed size and can't be resized, maximised or minimised: its title bar moves it, and its close button or Escape lets go of what it was for. Choosing New playlist... in the chooser swaps it for the window that asks for the name.
+
+- **Typed answer:** the question, the field, then Cancel and OK. OK and Enter wait until something is typed.
+- **Add to playlist:** each playlist is one line in a box that scrolls, with its name cut off with an ellipsis and its song count on the right. A click adds the waiting songs to it. New playlist... and Cancel sit at the bottom.
+- **Properties and Tags and cover art** share one window with two tabs for the same item. The lines sit in a box on alternating bands, the label on the left and the value on one line. Properties ends with Edit tags... and Close. Tags and cover art ends with Cancel, which drops the edits and goes back to Properties, and Save, which goes back to Properties once the file is saved. The tags tab and Edit tags... are greyed out for a stream or a kind of file the editor can't write. In MP3, M4A and FLAC files the first line shows the cover as it will be, with Set cover... and Remove (Keep it undoes Remove). If the file dialog can't open, a field for the picture's path appears.
+
+Opening one leaves full screen so it stays in sight; the mini player stays as it is.
+
+With songs selected, the selection bar is a footer at the bottom of the window, just above the status bar.
 
 ## Properties, statistics and tags
 
 All three are in `info.rs`. They act on the one selected item, or on what's playing when nothing is selected.
 
 - **Properties** lists the address or path, the tags, and what `ffprobe` reports about the format and each stream. For a stream it lists what is already known, without opening the address a second time.
-- **Statistics** shows format, codecs, size, frame rate, hardware decoding and bitrates from mpv, over the picture or under the transport bar.
+- **Statistics** shows format, codecs, size, frame rate, hardware decoding and bitrates from mpv. While a video picture is on screen they lie over its top corner, small and see-through, and the pointer goes through them to the picture. Otherwise they open in a small window of their own, which moves with the picture: it closes when the video page or full screen shows, and opens again when you leave it. Closing that window turns the statistics off.
 - **Tags and cover art** edits title, artist, album, album artist, genre, composer, date, track and disc in MP3, M4A, FLAC, Ogg (`.ogg`, `.oga`) and Opus files. A cover (JPEG or PNG, up to 20 MB) can be set or removed in MP3, M4A and FLAC files.
 
 Saving never writes into the original. `ffmpeg` copies the streams into a new file in the same folder, and it replaces the original only when the sound is identical, the tags read back as typed, the cover count is right and the original didn't change meanwhile. Read-only files, files with a second name (hard links) and Ogg files that hold a picture or video are refused. The library is scanned again after a save.

@@ -26,23 +26,71 @@ const NO_TAGS: &str = "These lists come from the details inside your music files
 const GONE: &str = "This is no longer in your library.";
 
 /// Song list columns, as in the prototype: number, title, album, time, buttons.
+/// Title takes the room left over; Album and Time can be dragged wider or
+/// narrower from the edges in the heading.
 const LEAD_W: f32 = 32.0;
-const TIME_W: f32 = 60.0;
 const TRAIL_W: f32 = 68.0;
+/// The Album and Time widths a new list starts with.
+pub const SONG_COLUMNS: [u16; 2] = [200, 60];
+const ALBUM_MIN: f32 = 48.0;
+const ALBUM_MAX: f32 = 800.0;
+const TIME_MIN: f32 = 40.0;
+const TIME_MAX: f32 = 200.0;
+/// The grab strip between two columns, which is also the gap between them.
+const EDGE_W: f32 = 12.0;
+
+/// Album and Time widths after dragging `edge` by `dx` pixels from where it
+/// was when `start` were the widths. Edge 0 sits between Title and Album, so
+/// moving it right narrows Album; edge 1 sits between Album and Time.
+pub fn drag_columns(edge: usize, start: [u16; 2], dx: f32) -> [u16; 2] {
+    let [album, time] = start.map(f32::from);
+    let [album, time] = if edge == 0 {
+        [(album - dx).clamp(ALBUM_MIN, ALBUM_MAX), time]
+    } else {
+        let moved = dx.clamp(time - TIME_MAX, time - TIME_MIN).clamp(ALBUM_MIN - album, ALBUM_MAX - album);
+        [album + moved, time - moved]
+    };
+    [album, time].map(|w| w.round() as u16)
+}
+
+/// Album and Time widths as saved, kept within their limits in case the
+/// settings file was edited by hand.
+fn column_widths(saved: [u16; 2]) -> [f32; 2] {
+    let [album, time] = saved.map(f32::from);
+    [album.clamp(ALBUM_MIN, ALBUM_MAX), time.clamp(TIME_MIN, TIME_MAX)]
+}
+
+/// A column heading cut to one line.
+fn heading_label<'a>(label: &'a str, width: Length) -> Element<'a, Message> {
+    text::caption(label).width(width).ellipsize(ONE_LINE).into()
+}
+
+/// The strip between two column headings that drags the edge between them.
+fn column_edge<'a>(edge: usize) -> Element<'a, Message> {
+    let line = container(palette::vline()).height(Length::Fixed(14.0));
+    let strip = container(line).center_x(Length::Fixed(EDGE_W)).center_y(Length::Fixed(20.0));
+    lapin_ux_ui::a11y::hidden(
+        widget::mouse_area(strip)
+            .interaction(cosmic::iced::mouse::Interaction::ResizingHorizontally)
+            .on_press(Message::ColumnGrab(edge)),
+    )
+}
 
 /// Column labels above a song list, lined up with the rows below.
-fn song_heading<'a>(numbered: bool) -> Element<'a, Message> {
-    let labels = row::with_capacity(4)
-        .spacing(12)
+fn song_heading<'a>(numbered: bool, [album, time]: [f32; 2]) -> Element<'a, Message> {
+    let labels = row::with_capacity(7)
         .align_y(Alignment::Center)
         .push(container(text::caption(if numbered { "#" } else { "" })).width(Length::Fixed(LEAD_W)))
-        .push(text::caption("Title").width(Length::FillPortion(3)))
-        .push(text::caption("Album").width(Length::FillPortion(2)))
-        .push(text::caption("Time").width(Length::Fixed(TIME_W)));
+        .push(widget::Space::new().width(Length::Fixed(EDGE_W)))
+        .push(heading_label("Title", Length::Fill))
+        .push(column_edge(0))
+        .push(heading_label("Album", Length::Fixed(album)))
+        .push(column_edge(1))
+        .push(heading_label("Time", Length::Fixed(time)));
     row::with_capacity(2)
         .spacing(4)
         .align_y(Alignment::Center)
-        .push(container(labels).padding([4, 10]).width(Length::Fill))
+        .push(container(labels).padding([4, 10]).width(Length::Fill).clip(true))
         .push(widget::Space::new().width(Length::Fixed(TRAIL_W)))
         .into()
 }
@@ -88,7 +136,7 @@ fn side_entry<'a>(icon_name: &'static str, label: String, selected: bool, messag
     button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::nav(selected)).on_press(message).into()
 }
 
-fn plural(n: usize, word: &str) -> String {
+pub(super) fn plural(n: usize, word: &str) -> String {
     if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
@@ -104,7 +152,7 @@ fn tile<'a>(seed: &str, side: f32, icon_name: &'static str, icon_size: u16) -> E
 }
 
 /// Cut a card's line short with "…" instead of wrapping it.
-const ONE_LINE: cosmic::iced::core::text::Ellipsize = cosmic::iced::core::text::Ellipsize::End(cosmic::iced::core::text::EllipsizeHeightLimit::Lines(1));
+pub(crate) const ONE_LINE: cosmic::iced::core::text::Ellipsize = cosmic::iced::core::text::Ellipsize::End(cosmic::iced::core::text::EllipsizeHeightLimit::Lines(1));
 
 /// A cover with two lines of text under it.
 fn card<'a>(cover: Option<widget::image::Handle>, glyph: Option<&'static str>, title: String, sub: String, open: Message) -> Element<'a, Message> {
@@ -255,19 +303,6 @@ impl App {
         }
     }
 
-    /// Asks which playlist the waiting songs go into.
-    pub(super) fn add_bar(&self) -> Option<Element<'_, Message>> {
-        let songs = self.adding.as_ref()?;
-        let mut choices: Vec<Element<'_, Message>> = Vec::with_capacity(self.playlists.lists.len() + 3);
-        choices.push(text::body(format!("Add {} to:", plural(songs.len(), "song"))).into());
-        for p in &self.playlists.lists {
-            choices.push(crate::palette::plain(p.name.clone()).on_press(Message::AddTo(p.id)).into());
-        }
-        choices.push(crate::palette::primary("New playlist...").on_press(Message::AddToNew).into());
-        choices.push(button::text("Cancel").on_press(Message::CancelAdd).into());
-        Some(container(widget::flex_row(choices).row_spacing(8).column_spacing(8)).padding([6, 12]).into())
-    }
-
     // ---- sidebar ----
 
     pub(super) fn sidebar(&self) -> Element<'_, Message> {
@@ -379,11 +414,13 @@ impl App {
     /// and add buttons. Track numbers replace the row number on an album page.
     fn song_column<'a>(&'a self, tracks: &[&'a Track], numbered: bool) -> Element<'a, Message> {
         let items: Arc<Vec<Item>> = Arc::new(tracks.iter().map(|&t| Item::from(t)).collect());
-        let mut col = column::with_capacity(tracks.len() + 1).spacing(2).push(song_heading(numbered));
+        let widths = column_widths(self.settings.song_columns);
+        let [album_w, time_w] = widths;
+        let mut col = column::with_capacity(tracks.len() + 1).spacing(2).push(song_heading(numbered, widths));
         for (i, &t) in tracks.iter().enumerate() {
             let lead: Element<'a, Message> = if numbered {
                 let n = if t.meta.number > 0 { t.meta.number as usize } else { i + 1 };
-                container(text::body(n.to_string())).width(Length::Fixed(LEAD_W)).into()
+                container(text::body(n.to_string()).ellipsize(ONE_LINE)).width(Length::Fixed(LEAD_W)).into()
             } else {
                 let kind = if t.kind == Kind::Video { "video-x-generic-symbolic" } else { "audio-x-generic-symbolic" };
                 container(crate::icons::icon(kind, 16)).width(Length::Fixed(LEAD_W)).into()
@@ -391,19 +428,19 @@ impl App {
             let title = row::with_capacity(2)
                 .spacing(6)
                 .align_y(Alignment::Center)
-                .push(text::body(t.title.clone()))
-                .push(text::caption(t.artist.clone()));
+                .push(text::body(t.title.clone()).ellipsize(ONE_LINE))
+                .push(text::caption(t.artist.clone()).ellipsize(ONE_LINE));
             let time = if t.meta.duration > 0 { crate::fmt_time(f64::from(t.meta.duration)) } else { String::new() };
             let content = row::with_capacity(4)
-                .spacing(12)
+                .spacing(EDGE_W)
                 .align_y(Alignment::Center)
                 .push(lead)
-                .push(container(title).width(Length::FillPortion(3)).clip(true))
-                .push(text::caption(t.album.clone()).width(Length::FillPortion(2)))
-                .push(text::caption(time).width(Length::Fixed(TIME_W)));
+                .push(container(title).width(Length::Fill).clip(true))
+                .push(text::caption(t.album.clone()).width(Length::Fixed(album_w)).ellipsize(ONE_LINE))
+                .push(text::caption(time).width(Length::Fixed(time_w)).ellipsize(ONE_LINE));
             let key = t.path.to_string_lossy().into_owned();
             let fav = self.favourites.contains(&key);
-            let play = button::custom(content).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&items[i].target), false)).on_press(Message::PlayList(items.clone(), i));
+            let play = button::custom(container(content).clip(true)).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&items[i].target), false)).on_press(Message::PlayList(items.clone(), i));
             let star = button::icon(crate::icons::get(if fav { "starred-symbolic" } else { "non-starred-symbolic" }))
                 .name(if fav { "Remove from favourites" } else { "Add to favourites" })
                 .on_press(Message::ToggleFavourite(key));
@@ -768,5 +805,16 @@ mod tests {
                 assert!((0.0..=1.0).contains(&channel), "{name}: {channel}");
             }
         }
+    }
+
+    #[test]
+    fn column_edges_drag_within_limits() {
+        // edge 0 moves Album's left side: right is narrower
+        assert_eq!(drag_columns(0, [200, 60], 50.0), [150, 60]);
+        assert_eq!(drag_columns(0, [200, 60], 1000.0), [48, 60]);
+        // edge 1 trades width between Album and Time
+        assert_eq!(drag_columns(1, [200, 60], 30.0), [220, 40]);
+        assert_eq!(drag_columns(1, [200, 60], -100.0), [100, 160]);
+        assert_eq!(drag_columns(1, [60, 60], -100.0), [48, 72]);
     }
 }

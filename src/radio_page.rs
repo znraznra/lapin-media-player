@@ -75,6 +75,8 @@ impl Form {
         };
         if let Some(old) = old {
             next.favourite = old.favourite;
+            // the form has no country, so an edit keeps the directory's
+            next.country.clone_from(&old.country);
             if (&next.name, &next.url, &next.genre, &next.logo) == (&old.name, &old.url, &old.genre, &old.logo) {
                 next.uuid.clone_from(&old.uuid);
             }
@@ -100,8 +102,9 @@ pub(super) struct State {
     note: Option<String>,
     pub form: Option<Form>,
     logos: HashMap<String, image::Handle>,
-    /// The playback number of a search result being listened to without saving.
-    trying: Option<u64>,
+    /// A station being listened to without being saved (a search result, or
+    /// one deleted while it plays), with the playback number it belongs to.
+    trying: Option<(u64, Station)>,
     retry: radio::Retry,
     /// A new try to be scheduled: the playback it belongs to and the wait.
     wait: Option<(u64, Duration)>,
@@ -116,6 +119,15 @@ impl State {
     }
 }
 
+/// The playing item as the player shows it: the big line, the small line under
+/// it, and what the desktop's media controls get as artist and album.
+pub(super) struct Shown {
+    pub title: String,
+    pub sub: String,
+    pub artist: String,
+    pub album: String,
+}
+
 /// Where a station is after the one at `from` swapped places with `to`.
 fn swapped(at: Option<usize>, from: usize, to: usize) -> Option<usize> {
     at.map(|i| if i == from { to } else if i == to { from } else { i })
@@ -128,7 +140,7 @@ fn task(work: impl std::future::Future<Output = Msg> + Send + 'static) -> Task<M
 impl App {
     /// The playing item is a station: a saved one, or a search result on trial.
     pub(super) fn on_radio(&self) -> bool {
-        self.station.is_some() || (self.playing.is_some() && self.radio.trying == Some(self.playback))
+        self.station.is_some() || (self.playing.is_some() && self.radio.trying.as_ref().is_some_and(|(p, _)| *p == self.playback))
     }
 
     /// The logos already on this computer; nothing is contacted.
@@ -140,10 +152,35 @@ impl App {
         }
     }
 
+    /// What is saved about the playing station: a saved one, or one on trial.
+    pub(super) fn station_info(&self) -> Option<&Station> {
+        if let Some(i) = self.station {
+            return self.stations.get(i);
+        }
+        self.radio.trying.as_ref().filter(|(p, _)| self.playing.is_some() && *p == self.playback).map(|(_, s)| s)
+    }
+
+    /// What to show for the playing item. A station shows the song it says it
+    /// is playing, when it names one, or else its saved name, genre and
+    /// country, never the file name or stand-in its stream sends.
+    pub(super) fn shown(&self) -> Shown {
+        let join = |parts: &[&str]| parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+        let now = &self.now;
+        if let Some(s) = self.station_info().filter(|_| self.on_radio()) {
+            let about = join(&[&s.genre, &s.country]);
+            return match radio::track(&now.stream_title, &s.name) {
+                Some(t) => Shown { sub: join(&[&t.artist, &s.name]), title: t.title, artist: t.artist, album: s.name.clone() },
+                None => Shown { title: s.name.clone(), sub: about.clone(), artist: about, album: String::new() },
+            };
+        }
+        let sub = if now.stream_title.is_empty() { join(&[&now.artist, &now.album]) } else { now.stream_title.clone() };
+        let title = if !now.stream_title.is_empty() && self.on_radio() { now.stream_title.clone() } else { now.title.clone() };
+        Shown { title, sub, artist: now.artist.clone(), album: now.album.clone() }
+    }
+
     /// The picture of the playing station, when there is one.
     pub(super) fn station_logo(&self) -> Option<image::Handle> {
-        let s = self.stations.get(self.station?)?;
-        self.radio.logos.get(&s.logo).cloned()
+        self.radio.logos.get(&self.station_info()?.logo).cloned()
     }
 
     /// Gets a logo because the user just added or saved its station.
@@ -269,8 +306,8 @@ impl App {
                     match self.stations.iter().position(|x| x.url == s.url) {
                         Some(saved) => self.play_station(saved),
                         None => {
-                            self.play_stream(s);
-                            self.radio.trying = Some(self.playback);
+                            self.play_stream(s.clone());
+                            self.radio.trying = Some((self.playback, s));
                         }
                     }
                 }
@@ -360,7 +397,15 @@ impl App {
                     let next = form.station(form.index.and_then(|i| self.stations.get(i)));
                     let logo = next.logo.clone();
                     match form.index.and_then(|i| self.stations.get_mut(i)) {
-                        Some(old) => *old = next,
+                        Some(old) => {
+                            // the playing station got a new address: what plays
+                            // is still the old one, so it goes on as a station on trial
+                            if self.station == form.index && old.url != next.url {
+                                self.radio.trying = Some((self.playback, old.clone()));
+                                self.station = None;
+                            }
+                            *old = next;
+                        }
                         None => self.stations.push(next),
                     }
                     self.save_stations();
@@ -370,10 +415,10 @@ impl App {
             Msg::Cancel => self.radio.form = None,
             Msg::Delete(i) => {
                 if i < self.stations.len() {
-                    self.stations.remove(i);
+                    let removed = self.stations.remove(i);
                     if self.station == Some(i) {
                         // it goes on playing, still as a station
-                        self.radio.trying = Some(self.playback);
+                        self.radio.trying = Some((self.playback, removed));
                     }
                     self.station = match self.station {
                         Some(s) if s == i => None,
@@ -472,7 +517,10 @@ impl App {
     /// One saved station. It can be moved only while the whole list is shown.
     fn station_row<'a>(&'a self, i: usize, s: &'a Station, movable: bool) -> Element<'a, Message> {
         let on = Message::Radio;
-        let info = column::with_capacity(2).push(text::body(s.name.clone())).push(text::caption(s.genre.clone()));
+        let info = column::with_capacity(2)
+            .width(Length::Fill)
+            .push(text::body(s.name.clone()).ellipsize(crate::pages::ONE_LINE))
+            .push(text::caption(s.genre.clone()).ellipsize(crate::pages::ONE_LINE));
         let play = row::with_capacity(2).spacing(12).align_y(Alignment::Center).push(self.picture(&s.logo)).push(info);
         let mut line = row::with_capacity(6)
             .spacing(8)
@@ -513,7 +561,10 @@ impl App {
             .push(text::caption(DIRECTORY))
             .push(search);
         for (i, f) in state.results.iter().enumerate() {
-            let info = column::with_capacity(2).push(text::body(f.name.clone())).push(text::caption(f.caption()));
+            let info = column::with_capacity(2)
+                .width(Length::Fill)
+                .push(text::body(f.name.clone()).ellipsize(crate::pages::ONE_LINE))
+                .push(text::caption(f.caption()).ellipsize(crate::pages::ONE_LINE));
             let saved = self.stations.iter().any(|s| s.url == f.url);
             col = col.push(
                 row::with_capacity(2)

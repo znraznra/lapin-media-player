@@ -56,7 +56,7 @@ pub struct Found {
 
 impl Found {
     pub fn station(&self) -> Station {
-        Station { name: self.name.clone(), url: self.url.clone(), logo: self.logo.clone(), genre: self.genre.clone(), favourite: false, uuid: self.uuid.clone() }
+        Station { name: self.name.clone(), url: self.url.clone(), logo: self.logo.clone(), genre: self.genre.clone(), country: self.country.clone(), favourite: false, uuid: self.uuid.clone() }
     }
 
     pub fn caption(&self) -> String {
@@ -504,9 +504,55 @@ impl Retry {
     }
 }
 
+/// A song a station says it is playing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Track {
+    pub artist: String,
+    pub title: String,
+}
+
+/// The song in a station's stream title, or `None` when the title names no
+/// song: it is empty, repeats the station's name, is a file or an address, or
+/// is a stand-in that streaming servers send when nothing is set.
+pub fn track(stream_title: &str, station: &str) -> Option<Track> {
+    let t = stream_title.trim().trim_matches(|c| c == '-' || c == '|').trim();
+    let lower = t.to_lowercase();
+    let files = [".mp3", ".aac", ".ogg", ".opus", ".m3u", ".m3u8", ".pls", ".flac", ".wav", ".m4a"];
+    let stand_ins = ["unknown", "untitled", "no title", "n/a", "-", "live", "stream", "radio"];
+    let placeholder = lower.contains("whopping llama") || lower.contains("dj mike llama");
+    if t.is_empty()
+        || placeholder
+        || lower.contains("://")
+        || files.iter().any(|ext| lower.ends_with(ext))
+        || stand_ins.contains(&lower.as_str())
+        || lower == station.trim().to_lowercase()
+    {
+        return None;
+    }
+    match t.split_once(" - ") {
+        Some((artist, title)) if !title.trim().is_empty() => {
+            let artist = artist.trim();
+            let unknown = artist.is_empty() || ["unknown", "unknown artist", "various"].contains(&artist.to_lowercase().as_str());
+            Some(Track { artist: if unknown { String::new() } else { artist.into() }, title: title.trim().into() })
+        }
+        _ => Some(Track { artist: String::new(), title: t.into() }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_titles_become_songs_only_when_they_name_one() {
+        let song = |a: &str, t: &str| Some(Track { artist: a.into(), title: t.into() });
+        assert_eq!(track("Daft Punk - One More Time", "FIP"), song("Daft Punk", "One More Time"));
+        assert_eq!(track("  Intermission ", "FIP"), song("", "Intermission"));
+        assert_eq!(track("Unknown - Something", "FIP"), song("", "Something"));
+        for none in ["", "  ", "radio.mp3", "live.aac", "http://example.org/x", "DJ Mike Llama - Llama Whippin' Intro", "Unknown", "fip", "-"] {
+            assert_eq!(track(none, "FIP"), None, "{none:?}");
+        }
+    }
 
     const ONE: &str = "11111111-1111-1111-1111-111111111111";
     const TWO: &str = "22222222-2222-2222-2222-222222222222";

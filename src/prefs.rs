@@ -69,6 +69,12 @@ pub(super) enum Msg {
     BandTo(usize, i8),
     /// Every band back to flat.
     FlatBands,
+    /// A ready-made equaliser setting, by its place in `settings::EQ_PRESETS`.
+    Preset(usize),
+    /// The virtualizer dragged to a strength in percent.
+    VirtualizerTo(u8),
+    /// The bass booster dragged to a gain in decibels.
+    BassBoostTo(u8),
     SubSize(i8),
     SubPos(i8),
     UserAgent(String),
@@ -161,6 +167,35 @@ fn step_row<'a>(label: &'static str, value: String, msg: impl Fn(i8) -> Msg) -> 
             .push(small("−").name(format!("Lower {lower}")).on_press(Message::Pref(msg(-1))))
             .push(small("+").name(format!("Raise {lower}")).on_press(Message::Pref(msg(1))))
             .push(small("Reset").name(format!("Reset {lower}")).on_press(Message::Pref(msg(0)))),
+    )
+}
+
+/// The ready-made equaliser settings, with "Custom" while the bands match none.
+fn preset_row<'a>(gains: &[i8; 10]) -> Element<'a, Message> {
+    let mut labels: Vec<String> = settings::EQ_PRESETS.iter().map(|(name, _)| (*name).to_string()).collect();
+    let at = settings::eq_preset(gains).unwrap_or_else(|| {
+        labels.push("Custom".into());
+        labels.len() - 1
+    });
+    let list = widget::dropdown(labels, Some(at), |i| Message::Pref(Msg::Preset(i))).width(Length::Fixed(200.0));
+    setting(lapin_ux_ui::a11y::group(
+        "Preset",
+        row::with_capacity(2).spacing(16).align_y(Alignment::Center).push(crate::palette::strong("Preset").width(Length::Fill)).push(list),
+    ))
+}
+
+/// An effect's strength: its name and value above a slider from off to `limit`.
+fn effect_slider<'a>(label: &'static str, value: String, at: u8, limit: u8, step: u8, msg: fn(u8) -> Msg) -> Element<'a, Message> {
+    let slider = widget::slider(0.0..=f32::from(limit), f32::from(at.min(limit)), move |v| Message::Pref(msg(v.round().clamp(0.0, f32::from(limit)) as u8)))
+        .step(f32::from(step))
+        .name(label)
+        .class(lapin_ux_ui::slider())
+        .width(Length::Fill);
+    setting(
+        column::with_capacity(2)
+            .spacing(8)
+            .push(row::with_capacity(2).align_y(Alignment::Center).push(crate::palette::strong(label).width(Length::Fill)).push(text::body(value)))
+            .push(slider),
     )
 }
 
@@ -454,6 +489,16 @@ impl App {
                 }
             }),
             Msg::FlatBands => self.change_settings(|s| s.eq_gains = [0; 10]),
+            Msg::Preset(i) => {
+                if let Some(&(_, gains)) = settings::EQ_PRESETS.get(i) {
+                    self.change_settings(|s| {
+                        s.eq_gains = gains;
+                        s.equaliser = true;
+                    });
+                }
+            }
+            Msg::VirtualizerTo(value) => self.change_settings(|s| s.virtualizer = value.min(settings::VIRTUALIZER_LIMIT)),
+            Msg::BassBoostTo(value) => self.change_settings(|s| s.bass_boost = value.min(settings::BASS_LIMIT)),
             Msg::Colour(i, dir) => {
                 self.change_settings(|s| {
                     if let Some(value) = s.colours.get_mut(i) {
@@ -611,11 +656,18 @@ impl App {
         out.push(toggle("Play songs one after another without a gap", s.gapless, Message::Pref(Msg::Flip(Flag::Gapless))));
         out.push(heading("Equaliser"));
         out.push(toggle("Use the equaliser", s.equaliser, Message::Pref(Msg::Flip(Flag::Equaliser))));
+        out.push(preset_row(&s.eq_gains));
         let bands = settings::EQ_BANDS.iter().enumerate().fold(row::with_capacity(settings::EQ_BANDS.len()).spacing(4), |bands, (i, (_, name))| {
             bands.push(band(i, name, s.eq_gains[i]))
         });
         out.push(lapin_ux_ui::a11y::group("Equaliser bands", container(bands).width(Length::Fill).padding([14, 10, 12, 10]).class(palette::card())).into());
         out.push(crate::palette::plain("Set every band flat").on_press(Message::Pref(Msg::FlatBands)).into());
+        out.push(heading("Effects"));
+        let wide = if s.virtualizer == 0 { "Off".to_string() } else { format!("{}%", s.virtualizer) };
+        out.push(effect_slider("Virtualizer", wide, s.virtualizer, settings::VIRTUALIZER_LIMIT, settings::VIRTUALIZER_STEP, Msg::VirtualizerTo));
+        let bass = if s.bass_boost == 0 { "Off".to_string() } else { format!("+{} dB", s.bass_boost) };
+        out.push(effect_slider("Bass boost", bass, s.bass_boost, settings::BASS_LIMIT, settings::BASS_STEP, Msg::BassBoostTo));
+        out.push(note("The virtualizer makes stereo sound wider, which suits headphones."));
         out
     }
 

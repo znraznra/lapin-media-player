@@ -104,6 +104,21 @@ pub fn menu(radius: f32) -> theme::Container<'static> {
     })
 }
 
+/// A bordered list inside a small window: the playlist chooser, the
+/// Properties lines and the tag fields.
+pub fn boxed() -> theme::Container<'static> {
+    theme::Container::custom(|_| Style { border: Border { radius: 6.0.into(), width: 1.0, color: current().line }, ..fill(current().card, 6.0) })
+}
+
+/// One line of a `boxed` list. Every other line is shaded a little, starting
+/// with the first.
+pub fn stripe(shaded: bool) -> theme::Container<'static> {
+    theme::Container::custom(move |_| {
+        let s = current();
+        if shaded { fill(mix(s.card, s.background, 0.4), 0.0) } else { Style::default() }
+    })
+}
+
 /// The dimmed layer behind a dialog.
 pub fn scrim() -> theme::Container<'static> {
     theme::Container::custom(|_| fill(Color::from_rgba(0.0, 0.0, 0.0, 0.35), 0.0))
@@ -284,6 +299,25 @@ pub fn plain<'a, M>(label: impl Into<std::borrow::Cow<'a, str>>) -> button::Text
 /// The main action, drawn as the prototype's `.btn.primary`.
 pub fn primary<'a, M>(label: impl Into<std::borrow::Cow<'a, str>>) -> button::TextButton<'a, M> {
     button::text(label).padding([5, 12]).class(btn(true))
+}
+
+/// A tab in a small window: the open one is a card with a hairline border,
+/// the others are clear with dim text.
+pub fn tab(open: bool) -> theme::Button {
+    custom(move |t, hover| {
+        let s = current();
+        if open {
+            Look { background: Some(s.card), text: fg(t), icon: fg(t), border: Some(s.line), radius: 5.0 }
+        } else {
+            Look { background: hover.then_some(s.hover), text: s.dim, icon: s.dim, border: None, radius: 5.0 }
+        }
+    })
+}
+
+/// A choice in a `boxed` list: clear, tinted with the accent under the
+/// pointer.
+pub fn choice() -> theme::Button {
+    custom(|t, hover| Look { background: hover.then(|| mix(current().card, accent(t), 0.12)), text: fg(t), icon: fg(t), border: None, radius: 4.0 })
 }
 
 /// A plain icon or text button in a bar: clear, the hover colour under the

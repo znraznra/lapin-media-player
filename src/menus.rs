@@ -196,10 +196,15 @@ impl App {
 
     /// Puts songs right after the one playing, or at the end of the queue.
     pub(super) fn queue_songs(&mut self, songs: Vec<Song>, next: bool) {
-        if songs.is_empty() {
+        self.queue_items(songs.iter().map(Item::from).collect(), next);
+    }
+
+    /// Adds items to the queue: after the one playing when `next`, else at the
+    /// end. With nothing playing they start at once.
+    pub(super) fn queue_items(&mut self, items: Vec<Item>, next: bool) {
+        if items.is_empty() {
             return;
         }
-        let items: Vec<Item> = songs.iter().map(Item::from).collect();
         if self.queue.is_empty() && self.playing.is_none() {
             self.play_list(items, 0);
             return;
@@ -610,7 +615,8 @@ impl App {
         true
     }
 
-    /// "N items selected", with what can be done with them.
+    /// "N items selected", with what can be done with them, at the foot of
+    /// the window over the status bar.
     pub(super) fn selection_bar(&self) -> Option<Element<'_, Message>> {
         let songs = self.selection.as_ref()?;
         let count = match songs.len() {

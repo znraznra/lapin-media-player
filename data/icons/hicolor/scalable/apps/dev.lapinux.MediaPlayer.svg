@@ -1,0 +1,19 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect x="46" y="46" width="420" height="420" rx="64" fill="#435996"/>
+<rect x="130" y="46" width="252" height="420" fill="#2E3F6E" opacity=".45"/>
+<g fill="#2E3F6E">
+<rect x="74" y="84" width="28" height="28" rx="6"/>
+<rect x="74" y="146" width="28" height="28" rx="6"/>
+<rect x="74" y="208" width="28" height="28" rx="6"/>
+<rect x="74" y="270" width="28" height="28" rx="6"/>
+<rect x="74" y="332" width="28" height="28" rx="6"/>
+<rect x="74" y="394" width="28" height="28" rx="6"/>
+<rect x="410" y="84" width="28" height="28" rx="6"/>
+<rect x="410" y="146" width="28" height="28" rx="6"/>
+<rect x="410" y="208" width="28" height="28" rx="6"/>
+<rect x="410" y="270" width="28" height="28" rx="6"/>
+<rect x="410" y="332" width="28" height="28" rx="6"/>
+<rect x="410" y="394" width="28" height="28" rx="6"/>
+</g>
+<path d="M193.88 195.48Q193.88 171 215.3 183.24L323.42 245.29Q341.78 256 323.42 266.71L215.3 328.76Q193.88 341 193.88 316.52Z" fill="#FCFCFC"/>
+</svg>

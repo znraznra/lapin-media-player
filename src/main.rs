@@ -19,11 +19,13 @@ mod pages;
 mod palette;
 mod pick;
 mod playlists;
+mod popup;
 mod positions;
 mod prefs;
 mod radio;
 mod radio_page;
 mod settings;
+mod sizer;
 mod tags;
 mod video;
 
@@ -122,13 +124,33 @@ fn float_right(panel: Element<'_, Message>) -> widget::Container<'_, Message, co
     container(panel).width(Length::Fill).align_x(Alignment::End).padding([0, 8])
 }
 
-/// The mini player's window: the title bar, the music bar and the way back.
-const MINI_SIZE: Size = Size::new(760.0, 260.0);
+/// The mini player's window: the title bar (41 px) and the music bar (about
+/// 106 px). The bar fills whatever height is left, so a pixel or two either way
+/// never shows as a gap.
+const MINI_SIZE: Size = Size::new(760.0, 150.0);
+/// The full player's window when it opens or comes back from the mini player.
+const FULL_SIZE: Size = Size::new(1100.0, 720.0);
 /// The smallest the full player's window can be made.
 const FULL_LEAST: Size = Size::new(720.0, 420.0);
 
-/// Below this window width the transport bar folds its volume slider into a
-/// speaker button, as the prototype does at 900 px.
+/// The queue beside the page: how wide it starts, and the narrowest and widest
+/// it can be dragged. It never takes more than half the window.
+pub(crate) const QUEUE_WIDTH: u16 = 260;
+const QUEUE_LEAST: f32 = 200.0;
+const QUEUE_MOST: f32 = 640.0;
+/// The grab strip on the queue's left edge.
+const QUEUE_EDGE: f32 = 8.0;
+/// What file managers and browsers offer when files or links are dragged.
+const DROP_MIME: &str = "text/uri-list";
+/// The output device list under the headphones button, and how far its right
+/// edge sits from the window's: the bar's padding, the queue button and the
+/// gap between them.
+const DRAWER_WIDTH: f32 = 300.0;
+const DRAWER_RIGHT: f32 = 12.0 + 30.0 + 4.0;
+
+/// Below this window width the transport bar is laid out as the mini
+/// player's: it keeps mute and the volume slider, and leaves the output device
+/// and queue buttons to the View menu.
 const NARROW_WIDTH: f32 = 900.0;
 const TUNES: [video::Tune; 4] = [video::Tune::SubDelay, video::Tune::AudioDelay, video::Tune::SubScale, video::Tune::SubPos];
 
@@ -178,6 +200,22 @@ impl Ask {
             Ask::NewPlaylist => "Name of the new playlist",
             Ask::RenamePlaylist(_) => "New name for the playlist",
             Ask::GoTo => "Time to go to, such as 1:23 or 83",
+        }
+    }
+
+    /// The title of the window it is asked in.
+    fn title(self) -> &'static str {
+        match self {
+            Ask::Open => "Open address or path",
+            Ask::ImportPlaylist => "Import playlist",
+            Ask::ExportPlaylist => "Save queue",
+            Ask::ImportStations => "Import stations",
+            Ask::ExportStations => "Export stations",
+            Ask::LibraryFolder => "Add folder to library",
+            Ask::Subtitles(_) => "Load subtitles",
+            Ask::NewPlaylist => "New playlist",
+            Ask::RenamePlaylist(_) => "Rename playlist",
+            Ask::GoTo => "Go to time",
         }
     }
 }
@@ -256,7 +294,7 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
+        if b[i] == b'%' && i + 3 <= b.len() {
             if let (Some(h), Some(l)) = ((b[i + 1] as char).to_digit(16), (b[i + 2] as char).to_digit(16)) {
                 out.push((h * 16 + l) as u8);
                 i += 3;
@@ -280,6 +318,17 @@ fn open_target(arg: &str) -> String {
         }
         None => arg.to_string(),
     }
+}
+
+/// The addresses in a `text/uri-list` drop, as `open_target` would take them:
+/// one per line, with `#` comment lines and blank lines left out.
+fn dropped_targets(data: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(data)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(open_target)
+        .collect()
 }
 
 /// Expand a leading `~` or `~/` only, never `~name`.
@@ -326,6 +375,9 @@ struct Now {
 enum Message {
     Engine(engine::Event),
     Video(video::Out),
+    /// A picture is on the graphics card and can be shown: its number, the picture, what keeps it there, and the
+    /// engine's ticket, held until then so the engine waits for slow uploads too.
+    FrameReady(u64, video::Picture, Option<cosmic::iced::runtime::image::Allocation>, std::sync::Arc<video::Ticket>),
     /// Properties, tags, cover art and statistics.
     Info(info::Msg),
     /// Mouse moved or a key was pressed over a playing video.
@@ -414,10 +466,35 @@ enum Message {
     Radio(radio_page::Msg),
     /// The size of the picture area.
     AreaSize(Size),
-    /// The window was resized. Narrow windows fold the volume slider away.
-    WindowResized(Size),
+    /// A window was resized. Narrow windows fold the volume slider away. Only
+    /// the player's own window counts, not the statistics window.
+    WindowResized(cosmic::iced::window::Id, Size),
+    /// `sizer` asked for this size, the one `ToggleMini` wanted.
+    WindowSized(Size),
+    /// Wakes the window so `sizer` sees the next update.
+    Nudge,
+    /// Gives up waiting for the window to reach the size of switch number `n`.
+    ReleaseLimits(u32),
     /// Shows or hides the volume slider of a narrow window.
-    ToggleVolumePop,
+    /// A small window's title bar was taken hold of.
+    PopupDrag(popup::Popup),
+    /// A small window was closed from outside, as its close button would.
+    PopupClosed(popup::Popup),
+    /// A song list column edge was grabbed: 0 is between Title and Album, 1
+    /// between Album and Time.
+    ColumnGrab(usize),
+    /// The pointer moved while a column edge is held, at this window x.
+    ColumnMove(f32),
+    /// The column edge was let go.
+    ColumnDrop,
+    /// The queue's left edge was taken hold of.
+    QueueGrab,
+    /// Tags and lengths read for files in the queue: path and what was found.
+    QueueRead(Vec<(String, tags::Tags)>),
+    /// Files or addresses dropped on the window, with where across they landed.
+    Dropped(f32, Vec<u8>),
+    /// A press outside the output device list.
+    CloseDevices,
     /// The pointer moved over the picture.
     Pointer(Point),
     /// A menu entry was chosen: the menu closes, then the message is handled.
@@ -470,17 +547,28 @@ struct App {
     /// Station being played, so the star and the stream title can follow it.
     station: Option<usize>,
     show_queue: bool,
-    /// Width of the window. Under `NARROW_WIDTH` the volume slider is folded away.
+    /// Width of the window. Under `NARROW_WIDTH` the bar is laid out as the mini player's.
     window_width: f32,
-    /// The volume slider of a narrow window is open.
-    vol_open: bool,
-    /// Properties or the tag editor, under the transport bar.
+    /// The song list column edge being dragged, the pointer x where the drag
+    /// began (known from the first move) and the widths at that point.
+    col_drag: Option<(usize, Option<f32>, [u16; 2])>,
+    /// The queue's edge being dragged: the pointer x where the drag began and
+    /// the width then.
+    queue_drag: Option<(Option<f32>, u16)>,
+    /// What the queue shows for each file, by path: title, artist and length in
+    /// seconds. Taken from the library, or read once from a file outside it.
+    queue_info: std::collections::HashMap<String, (String, String, u32)>,
+    /// Properties or the tag editor, in a window of its own.
     panel: Option<info::Panel>,
     /// Tells a late answer for an earlier panel apart.
     info_seq: u64,
     /// Tags are being written.
     saving: bool,
     show_stats: bool,
+    /// Each small window that is open, by `popup::Popup::index`, with the
+    /// title it was given. The statistics have one while they are on and no
+    /// video picture is on screen to lay them over.
+    popups: [Option<(cosmic::iced::window::Id, String)>; 4],
     /// What each engine last reported for the statistics, by mpv property.
     stats_music: std::collections::BTreeMap<String, String>,
     stats_video: std::collections::BTreeMap<String, String>,
@@ -495,6 +583,12 @@ struct App {
     /// The remembered output, waiting for mpv to list it.
     pending_device: Option<String>,
     mini: bool,
+    /// Window size waiting for the view's `sizer` to ask for it.
+    pending_size: Option<Size>,
+    /// Size the window's minimum and maximum are fixed to until it gets there.
+    held_size: Option<Size>,
+    /// Counts mini player switches, so a late `ReleaseLimits` is ignored.
+    size_switch: u32,
     shuffle: bool,
     /// The song handed to the engine ahead of time for a gapless step: its place
     /// in the queue and its file.
@@ -562,6 +656,12 @@ struct App {
     begun: bool,
     /// Newest picture from the video engine.
     frame: Option<video::Picture>,
+    /// Keeps the shown picture on the graphics card.
+    frame_held: Option<cosmic::iced::runtime::image::Allocation>,
+    /// Number given to the last picture sent for upload.
+    frame_sent: u64,
+    /// Number of the shown picture, or of the last one sent when the picture was cleared: older ones are dropped.
+    frame_shown: u64,
     /// The video engine draws on the graphics card (the experimental setting).
     direct: bool,
     /// Set while in full screen, read by the video engine's thread.
@@ -724,7 +824,7 @@ impl App {
             self.clear_media();
         }
         // the last picture is not this item's, even when the engine stays the same
-        self.frame = None;
+        self.clear_frame();
         self.playback += 1;
         self.radio.forget();
         self.index = at;
@@ -732,7 +832,7 @@ impl App {
         // A station keeps its star and stream title whichever way it was reached
         // (queue, next, previous); anything else is not a station.
         self.station = if item.stream { self.stations.iter().position(|s| s.url == item.target) } else { None };
-        self.notice = None;
+        self.notice = notice_for_next_item(self.notice.take(), self.mini);
         self.now = Now { title: item.title.clone(), artist: item.artist.clone(), ..Default::default() };
         self.confirmed_pos = 0.0;
         self.awaiting_start = true;
@@ -769,6 +869,8 @@ impl App {
         }
         self.catalog = catalog;
         self.tracks = tracks;
+        // the queue looks its files up again in the new library
+        self.queue_info.clear();
     }
 
     /// The music process has neither started nor failed yet.
@@ -826,7 +928,7 @@ impl App {
         self.playing = None;
         self.now = Now::default();
         self.video_on = false;
-        self.frame = None;
+        self.clear_frame();
         self.clear_media();
         if self.waiting.take().is_some() {
             self.notice = None;
@@ -1020,16 +1122,21 @@ impl App {
             // kept by `handle`, which knows which engine sent it
             E::Stat(..) => {}
             E::Title(t) => {
-                if !t.is_empty() && (self.now.title.is_empty() || self.on_radio()) {
+                // a station keeps its saved name; what it sends is often a file name
+                if !t.is_empty() && self.now.title.is_empty() {
                     self.now.title = t;
                 }
             }
             E::Artist(a) => {
-                if !a.is_empty() || !self.on_radio() {
-                    self.now.artist = if a.is_empty() { self.now.artist.clone() } else { a };
+                if !a.is_empty() && !self.on_radio() {
+                    self.now.artist = a;
                 }
             }
-            E::Album(a) => self.now.album = a,
+            E::Album(a) => {
+                if !self.on_radio() {
+                    self.now.album = a;
+                }
+            }
             E::StreamTitle(t) => self.now.stream_title = t,
             E::HasVideo(v) => {
                 if v && !self.now.has_video {
@@ -1039,7 +1146,7 @@ impl App {
             }
             E::Loaded => {
                 self.awaiting_start = false;
-                self.notice = None;
+                self.notice = notice_for_next_item(self.notice.take(), self.mini);
                 self.fail_streak = 0;
                 self.station_loaded();
                 self.continue_where_left();
@@ -1109,7 +1216,7 @@ impl App {
     }
 
     /// Something from the video engine.
-    fn video_out(&mut self, out: video::Out) {
+    fn video_out(&mut self, out: video::Out) -> Task<Message> {
         use engine::Event as E;
         match out {
             video::Out::Event(E::Ready(eng)) => {
@@ -1142,13 +1249,41 @@ impl App {
                 }
             }
             video::Out::Direct(on) => self.direct = on,
-            video::Out::Frame(picture, _ticket) => {
+            video::Out::Frame(picture, ticket) => {
                 // until the new file starts, a picture on its way belongs to the one before
                 if self.video_on && !self.awaiting_start {
-                    self.frame = Some(picture);
+                    self.frame_sent += 1;
+                    let seq = self.frame_sent;
+                    match picture {
+                        // A big picture (a full-screen one) is copied to the graphics card on another thread, and a
+                        // redraw before that is done shows nothing: the black flash. The last picture stays until
+                        // this one is there.
+                        video::Picture::Image(handle) => {
+                            return cosmic::iced::runtime::image::allocate(handle.clone()).map(move |done| cosmic::Action::App(Message::FrameReady(seq, video::Picture::Image(handle.clone()), done.ok(), ticket.clone())));
+                        }
+                        picture => self.frame_ready(seq, picture, None),
+                    }
                 }
             }
         }
+        Task::none()
+    }
+
+    /// Shows a picture once it is on the graphics card, unless a newer one is already shown or it belongs to an
+    /// earlier file.
+    fn frame_ready(&mut self, seq: u64, picture: video::Picture, held: Option<cosmic::iced::runtime::image::Allocation>) {
+        if seq > self.frame_shown && self.video_on && !self.awaiting_start {
+            self.frame_shown = seq;
+            self.frame = Some(picture);
+            self.frame_held = held;
+        }
+    }
+
+    /// Forgets the shown picture and any still on their way to the graphics card.
+    fn clear_frame(&mut self) {
+        self.frame = None;
+        self.frame_held = None;
+        self.frame_shown = self.frame_sent;
     }
 
     /// The video engine could not start or stopped: videos open in mpv's own window.
@@ -1248,11 +1383,13 @@ impl App {
             Action::ToggleMini => {
                 self.mini = !self.mini;
                 if let Some(id) = self.core.main_window_id() {
-                    // a maximised window ignores a new size, and the full player's
-                    // smallest size is taller than the mini player
-                    let (size, least) = if self.mini { (MINI_SIZE, MINI_SIZE) } else { (Size::new(1100.0, 720.0), FULL_LEAST) };
-                    let limit = cosmic::iced::window::set_min_size(id, Some(least)).chain(cosmic::iced::window::resize(id, size));
-                    return if self.mini { cosmic::iced::window::maximize(id, false).chain(limit) } else { limit };
+                    // The view's `sizer` asks for the size and holds the window's
+                    // limits to it (see sizer.rs and `WindowSized`). A maximised
+                    // window ignores a new size.
+                    self.pending_size = Some(if self.mini { MINI_SIZE } else { FULL_SIZE });
+                    self.size_switch = self.size_switch.wrapping_add(1);
+                    let nudge = Task::done(cosmic::Action::App(Message::Nudge));
+                    return if self.mini { cosmic::iced::window::maximize(id, false).chain(nudge) } else { nudge };
                 }
             }
             Action::Show(s) => self.show_section(s),
@@ -1308,6 +1445,7 @@ impl App {
                     return cosmic::iced::window::minimize(id, true);
                 }
             }
+            Action::Maximise if self.mini => {}
             Action::Maximise => {
                 if let Some(id) = self.core.main_window_id() {
                     return cosmic::iced::window::toggle_maximize(id);
@@ -1317,9 +1455,14 @@ impl App {
         Task::none()
     }
 
-    /// The lines shown under the transport bar.
+    /// The notices and errors shown in the status bar, most important first.
     fn messages(&self) -> impl Iterator<Item = &String> {
         self.problem.as_ref().or(self.notice.as_ref()).into_iter().chain(self.fallback.as_ref()).chain(self.history_problem.as_ref())
+    }
+
+    /// Every notice and error that is up, shown or not, to tell when a new one comes.
+    fn all_messages(&self) -> impl Iterator<Item = &String> {
+        [&self.problem, &self.notice, &self.fallback, &self.history_problem].into_iter().flatten()
     }
 
     /// Whether the playlist opens beside the video list while a video plays.
@@ -1335,6 +1478,10 @@ impl App {
     }
 
     fn submit_ask(&mut self) {
+        // an empty answer keeps the window open, its field still waiting
+        if self.ask.as_ref().is_none_or(|(_, value)| value.trim().is_empty()) {
+            return;
+        }
         let Some((kind, value)) = self.ask.take() else { return };
         self.apply_ask(kind, value.trim().to_string());
     }
@@ -1457,6 +1604,12 @@ impl App {
         self.loop_a = false;
         self.loop_b = false;
         self.bar_menu = None;
+    }
+
+    /// The video picture is on screen: in full screen, or on the Videos page
+    /// of the full player.
+    fn picture_on_screen(&self) -> bool {
+        self.video_on && (self.fullscreen || (!self.mini && self.pages.is_empty() && self.section == Section::Videos))
     }
 
     /// The picture is on a surface of its own below the window, so the window has to let it through.
@@ -1697,18 +1850,15 @@ impl App {
                 Message::Repeat,
             ).class(palette::disc(self.repeat != Repeat::Off)));
 
-        let title = if self.playing.is_some() || self.station.is_some() { self.now.title.as_str() } else { "Nothing playing" };
-        let sub = if !self.now.stream_title.is_empty() {
-            self.now.stream_title.clone()
-        } else {
-            [self.now.artist.as_str(), self.now.album.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ")
-        };
+        let shown = self.shown();
+        let title = if self.playing.is_some() || self.station.is_some() { shown.title.clone() } else { "Nothing playing".to_string() };
+        let sub = shown.sub.clone();
         let shown = self.drag.map(f64::from).unwrap_or(if self.now.dur > 0.0 { self.now.pos / self.now.dur } else { 0.0 });
         let live = self.on_radio() && self.now.dur <= 0.0;
         use cosmic::iced::widget::text::Wrapping;
         let mut centre = column::with_capacity(3)
             .spacing(2)
-            .push(marquee(0, palette::strong(title).wrapping(Wrapping::None)))
+            .push(marquee(0, palette::strong(title.clone()).wrapping(Wrapping::None)))
             .push(marquee(1, palette::caption(sub).wrapping(Wrapping::None)));
         if !live {
             let seek = slider(0.0..=1.0f32, shown as f32, Message::SeekDrag)
@@ -1738,7 +1888,7 @@ impl App {
                 .height(Length::Fixed(40.0))
                 .align_x(Alignment::Center)
                 .align_y(Alignment::Center)
-                .class(palette::cover(title, 6.0))
+                .class(palette::cover(&title, 6.0))
                 .into(),
         };
         card = card.push(art);
@@ -1753,34 +1903,25 @@ impl App {
                 card = card.push(icon_btn(if fav { "starred-symbolic" } else { "non-starred-symbolic" }, if fav { "Remove from favourites" } else { "Add to favourites" }, Message::ToggleFavourite(item.target.clone())));
             }
         }
-        let volume = || slider(0.0..=100.0f32, self.volume.min(100.0) as f32, Message::Volume).name("Volume").class(lapin_ux_ui::slider()).width(Length::Fixed(110.0));
+        let volume = slider(0.0..=100.0f32, self.volume.min(100.0) as f32, Message::Volume).name("Volume").class(lapin_ux_ui::slider()).width(Length::Fixed(110.0));
         let vol_icon = if self.muted || self.volume <= 0.0 { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" };
-        // a narrow window keeps only a speaker button, and its slider opens under the bar
-        let narrow = self.window_width < NARROW_WIDTH;
-        let mut right = row::with_capacity(5).spacing(4).align_y(Alignment::Center);
-        if narrow {
-            right = right.push(icon_btn("audio-volume-high-symbolic", "Volume", Message::ToggleVolumePop).class(palette::disc(self.vol_open)));
-        } else {
-            right = right.push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute))).push(volume());
-        }
-        // full screen shows only the picture and these controls, so there is no panel to open
-        if !self.fullscreen {
+        // a narrow window lays the bar out as the mini player does: mute and the
+        // slider stay, and the output device and queue are in the View menu
+        let narrow = self.mini || self.window_width < NARROW_WIDTH;
+        let mut right = row::with_capacity(4).spacing(4).align_y(Alignment::Center).push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute))).push(volume);
+        // full screen shows only the picture and these controls, so there is no
+        // panel to open
+        if !self.fullscreen && !narrow {
             right = right
                 .push(icon_btn("audio-headphones-symbolic", "Output device", Message::Do(Action::ToggleDevices)).class(palette::disc(self.show_devices)))
                 .push(icon_btn("view-list-symbolic", "Queue", Message::Do(Action::ToggleQueue)).class(palette::disc(self.show_queue || self.inline_queue())));
         }
-        let bar = row::with_capacity(3).spacing(12).align_y(Alignment::Center).push(left).push(container(card).width(Length::Fill).padding([8, 12]).class(palette::now_card())).push(right);
-        let mut controls = column::with_capacity(2).push(bar);
-        if narrow && self.vol_open {
-            let pop = row::with_capacity(3)
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .push(widget::Space::new().width(Length::Fill))
-                .push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute)))
-                .push(volume());
-            controls = controls.push(pop);
-        }
+        let controls = row::with_capacity(3).spacing(12).align_y(Alignment::Center).push(left).push(container(card).width(Length::Fill).padding([8, 12]).class(palette::now_card())).push(right);
         let bar = container(controls).padding([8, 12]).width(Length::Fill).class(palette::panel());
+        if self.mini {
+            // the bar is the whole window below the title bar
+            return lapin_ux_ui::a11y::group("Playback controls", bar.height(Length::Fill).align_y(Alignment::Center));
+        }
         lapin_ux_ui::a11y::group("Playback controls", column::with_capacity(2).push(bar).push(palette::line()))
     }
 
@@ -1832,16 +1973,21 @@ impl App {
         scrollable(col).height(Length::Fill).into()
     }
 
-    fn device_panel(&self) -> Element<'_, Message> {
-        let mut col = column::with_capacity(self.devices.len() + 2).spacing(2).push(text::heading("Output device"));
+    /// The sound outputs, in a list that drops down under the headphones
+    /// button. It scrolls when the window is too short to show them all.
+    fn device_drawer(&self) -> Element<'_, Message> {
+        let mut col = column::with_capacity(self.devices.len() + 1).spacing(2);
         if self.devices.is_empty() {
-            col = col.push(text::caption("No sound outputs found"));
+            col = col.push(container(text::caption("No sound outputs found")).padding([6, 12]));
         }
         for (name, desc) in &self.devices {
             let current = *name == self.device;
-            col = col.push(button::custom(text::body(desc.clone())).width(Length::Fill).padding([6, 12]).class(palette::nav(current)).on_press(Message::SetDevice(name.clone())));
+            col = col.push(button::custom(text::body(desc.clone()).ellipsize(pages::ONE_LINE)).width(Length::Fill).padding([6, 12]).class(palette::nav(current)).on_press(Message::SetDevice(name.clone())));
         }
-        container(lapin_ux_ui::a11y::group("Output device", scrollable(col))).width(Length::Fixed(260.0)).height(Length::Fill).padding(8).into()
+        let panel = container(scrollable(col)).padding(6).width(Length::Fixed(DRAWER_WIDTH)).class(palette::menu(8.0));
+        // a press between the outputs stays in the list
+        let panel = widget::mouse_area(panel).on_press(Message::Activity);
+        lapin_ux_ui::a11y::group("Output device", panel)
     }
 
     /// The picture, with the control bar laid over it. The bar is drawn over the
@@ -1851,7 +1997,7 @@ impl App {
         let frame = self.frame.clone();
         let show_bar = video::bar_visible(self.now.paused, self.last_activity.elapsed());
         let paused = self.now.paused;
-        let title = if self.playing.is_some() || self.station.is_some() { self.now.title.clone() } else { "Nothing playing".to_string() };
+        let title = if self.playing.is_some() || self.station.is_some() { self.shown().title } else { "Nothing playing".to_string() };
         let shown = self.drag.map(f64::from).unwrap_or(if self.now.dur > 0.0 { self.now.pos / self.now.dur } else { 0.0 });
         let live = self.on_radio() && self.now.dur <= 0.0;
         let fullscreen = self.fullscreen;
@@ -2054,9 +2200,107 @@ impl App {
         }
         let queue = std::sync::Arc::new(self.queue.clone());
         for (i, it) in self.queue.iter().enumerate() {
-            col = col.push(button::custom(text::body(it.title.clone())).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), false)).on_press(Message::PlayList(queue.clone(), i)));
+            let (label, seconds) = self.queue_label(it);
+            let mut line = row::with_capacity(2).spacing(8).align_y(Alignment::Center).push(text::body(label).width(Length::Fill).ellipsize(pages::ONE_LINE));
+            if seconds > 0.0 {
+                line = line.push(palette::caption(fmt_time(seconds)));
+            }
+            col = col.push(button::custom(line).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), false)).on_press(Message::PlayList(queue.clone(), i)));
         }
-        container(scrollable(col)).width(Length::Fixed(260.0)).height(Length::Fill).padding(8).into()
+        // the line between the page and the queue, with room around it to take hold of
+        let edge = container(palette::vline()).width(Length::Fixed(QUEUE_EDGE)).height(Length::Fill);
+        let edge = lapin_ux_ui::a11y::hidden(widget::mouse_area(edge).interaction(cosmic::iced::mouse::Interaction::ResizingHorizontally).on_press(Message::QueueGrab));
+        let list = container(scrollable(col)).width(Length::Fill).height(Length::Fill).padding([8.0, 8.0, 8.0, 0.0]);
+        row::with_capacity(2).push(edge).push(list).width(Length::Fixed(self.queue_width())).height(Length::Fill).into()
+    }
+
+    /// How wide the queue is, kept within its limits for this window.
+    /// Whether the queue is on screen at the window's right edge.
+    fn queue_on_screen(&self) -> bool {
+        !self.mini && !(self.fullscreen && self.video_on) && (self.show_queue || self.inline_queue())
+    }
+
+    /// Plays what was dropped on the window, or adds it to the queue when it
+    /// landed on the queue.
+    fn dropped(&mut self, x: f32, data: &[u8]) {
+        let mut items = Vec::new();
+        for target in dropped_targets(data) {
+            if library::valid_stream_url(&target) {
+                items.push(Item::new(target.clone(), String::new(), target, Kind::Audio));
+                continue;
+            }
+            let path = PathBuf::from(&target);
+            if path.is_dir() {
+                items.extend(library::scan(&path).iter().map(Item::from));
+            } else if let Some(kind) = library::kind_of(&path).filter(|_| path.is_file()) {
+                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                items.push(Item::new(title, String::new(), target, kind));
+            }
+        }
+        if items.is_empty() {
+            self.notice = Some("Nothing that was dropped can be played.".into());
+        } else if self.queue_on_screen() && x >= self.window_width - self.queue_width() {
+            self.queue_items(items, false);
+        } else {
+            self.station = None;
+            self.play_list(items, 0);
+        }
+    }
+
+    fn queue_width(&self) -> f32 {
+        f32::from(self.settings.queue_width).clamp(QUEUE_LEAST, self.queue_most())
+    }
+
+    fn queue_most(&self) -> f32 {
+        QUEUE_MOST.min(self.window_width * 0.5).max(QUEUE_LEAST)
+    }
+
+    /// A queue entry's line: "title - artist" when the artist is known, else the
+    /// title, and else the file name; and its length in seconds (0: unknown).
+    fn queue_label(&self, it: &Item) -> (String, f64) {
+        let info = self.queue_info.get(&it.target);
+        let pick = |found: Option<&str>, own: &str| found.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(own.trim()).to_string();
+        let mut title = pick(info.map(|i| i.0.as_str()), &it.title);
+        if title.is_empty() {
+            title = Path::new(&it.target).file_name().map_or_else(|| it.target.clone(), |n| n.to_string_lossy().into_owned());
+        }
+        let artist = pick(info.map(|i| i.1.as_str()), &it.artist);
+        let label = if artist.is_empty() { title } else { format!("{title} - {artist}") };
+        let mut seconds = info.map_or(0.0, |i| f64::from(i.2));
+        // the one playing knows its length from the engine
+        if seconds <= 0.0 && !it.stream && self.playing.as_ref().is_some_and(|p| p.target == it.target) {
+            seconds = self.now.dur.max(0.0);
+        }
+        (label, seconds)
+    }
+
+    /// Looks up the queue's new files: in the library when they are in it,
+    /// otherwise from the files themselves in the background. Streams have no
+    /// length to show and keep the name they came with.
+    fn read_queue_info(&mut self) -> Option<Task<Message>> {
+        let new: Vec<String> = self.queue.iter().filter(|it| !it.stream && !self.queue_info.contains_key(&it.target)).map(|it| it.target.clone()).collect();
+        if new.is_empty() {
+            return None;
+        }
+        let library: std::collections::HashMap<&Path, &Track> = self.tracks.iter().map(|t| (t.path.as_path(), t)).collect();
+        let mut todo = Vec::new();
+        for path in new {
+            if self.queue_info.contains_key(&path) {
+                continue;
+            }
+            let info = library.get(Path::new(&path)).map_or_else(Default::default, |t| (t.title.clone(), t.artist.clone(), t.meta.duration));
+            if info.2 == 0 {
+                todo.push(PathBuf::from(&path));
+            }
+            self.queue_info.insert(path, info);
+        }
+        if todo.is_empty() {
+            return None;
+        }
+        Some(Task::future(async move {
+            let found = tokio::task::spawn_blocking(move || tags::read_many(todo)).await.unwrap_or_default();
+            cosmic::Action::App(Message::QueueRead(found.into_iter().map(|(p, t)| (p.to_string_lossy().into_owned(), t)).collect()))
+        }))
     }
 }
 
@@ -2065,12 +2309,18 @@ impl App {
     /// What the desktop's media controls should show.
     fn mpris_state(&self) -> mpris::State {
         let has_media = self.active().is_some() && self.playing.is_some();
+        let mut shown = self.shown();
+        // a stream opened by its address has no station details: the song it
+        // names beats the address as the title
+        if self.station_info().is_none() && !self.now.stream_title.is_empty() {
+            shown.title = self.now.stream_title.clone();
+        }
         mpris::State {
             has_media,
             playing: has_media && !self.now.paused,
-            title: if self.now.stream_title.is_empty() { self.now.title.clone() } else { self.now.stream_title.clone() },
-            artist: self.now.artist.clone(),
-            album: self.now.album.clone(),
+            title: shown.title,
+            artist: shown.artist,
+            album: shown.album,
             dur: self.now.dur,
             pos: self.now.pos,
             volume: if self.muted { 0.0 } else { self.volume },
@@ -2128,7 +2378,8 @@ impl App {
                     self.engine_event(e);
                 }
             }
-            Message::Video(out) => self.video_out(out),
+            Message::Video(out) => return self.video_out(out),
+            Message::FrameReady(seq, picture, held, _ticket) => self.frame_ready(seq, picture, held),
             Message::Activity => self.last_activity = std::time::Instant::now(),
             Message::Pref(msg) => return self.pref(msg),
             Message::Tick => {}
@@ -2167,8 +2418,14 @@ impl App {
             }
             Message::ToggleFullscreen => return self.set_fullscreen(!self.fullscreen),
             Message::LeaveFullscreen => {
-                // Escape closes an open menu before it leaves full screen
-                if !self.cancel_capture() && !self.close_menu_step() && !std::mem::take(&mut self.about) && self.panel.take().is_none() {
+                // Escape closes an open menu or small window before it leaves full screen
+                if self.cancel_capture() || self.close_menu_step() {
+                    return Task::none();
+                }
+                if self.ask.is_some() {
+                    return self.handle(Message::AskCancel);
+                }
+                if self.adding.take().is_none() && !std::mem::take(&mut self.show_devices) && !std::mem::take(&mut self.about) && self.panel.take().is_none() {
                     return self.set_fullscreen(false);
                 }
             }
@@ -2185,6 +2442,8 @@ impl App {
             Message::CloseMenu => self.menu = None,
             Message::WindowDrag => return self.core.drag(None),
             Message::WindowMinimise => return self.core.minimize(None),
+            // the mini player can't be maximised
+            Message::WindowMaximise if self.mini => {}
             Message::WindowMaximise => return self.core.toggle_maximize(None),
             Message::WindowClose => {
                 // the same shutdown as the window's close request, so the engines stop first
@@ -2200,6 +2459,7 @@ impl App {
             }
             Message::OpenSource(at) => self.open_source(at),
             Message::PlayRecent(path) => self.play_recent(&path),
+            Message::Dropped(x, data) => self.dropped(x, &data),
             Message::SelectAll => {
                 let songs = self.shown_songs();
                 self.selection = (!songs.is_empty()).then_some(songs);
@@ -2374,8 +2634,86 @@ impl App {
                 }
             }
             Message::Volume(v) => self.set_volume(f64::from(v)),
-            Message::WindowResized(size) => self.window_width = size.width,
-            Message::ToggleVolumePop => self.vol_open = !self.vol_open,
+            Message::WindowResized(id, _) if self.core.main_window_id() != Some(id) => {}
+            Message::WindowResized(_, size) => {
+                self.window_width = size.width;
+                let reached = self.held_size.is_some_and(|h| (h.width - size.width).abs() < 1.0 && (h.height - size.height).abs() < 1.0);
+                if reached {
+                    return self.release_limits();
+                }
+            }
+            Message::WindowSized(asked) => {
+                // libcosmic fixed the minimum and maximum to the size it asked
+                // for. They stay until the window gets there: a desktop that
+                // flags floating windows as tiled ignores the app's own resize
+                // and only moves the window into its limits. Wait a short while
+                // at most, so the window can still be resized by hand.
+                // A switch made before the sizer saw this request has already
+                // set a newer target; keep it for the next view to ask for.
+                if self.pending_size != Some(asked) {
+                    return Task::none();
+                }
+                self.pending_size = None;
+                self.held_size = Some(asked);
+                let n = self.size_switch;
+                return Task::future(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    cosmic::Action::App(Message::ReleaseLimits(n))
+                });
+            }
+            Message::ReleaseLimits(n) => {
+                if n == self.size_switch && self.held_size.is_some() {
+                    return self.release_limits();
+                }
+            }
+            Message::Nudge => {}
+            Message::PopupDrag(popup) => {
+                if let Some((id, _)) = self.popups[popup.index()] {
+                    return cosmic::iced::window::drag(id);
+                }
+            }
+            Message::PopupClosed(popup) => {
+                // the window is gone already
+                self.popups[popup.index()] = None;
+                return self.dismiss_popup(popup);
+            }
+            Message::ColumnGrab(edge) => self.col_drag = Some((edge, None, self.settings.song_columns)),
+            Message::ColumnMove(x) => {
+                if let Some((edge, start, widths)) = &mut self.col_drag {
+                    let from = *start.get_or_insert(x);
+                    self.settings.song_columns = pages::drag_columns(*edge, *widths, x - from);
+                }
+                let most = self.queue_most();
+                if let Some((start, width)) = &mut self.queue_drag {
+                    let from = *start.get_or_insert(x);
+                    // the edge is on the queue's left, so moving it left widens the queue
+                    self.settings.queue_width = (f32::from(*width) - (x - from)).clamp(QUEUE_LEAST, most).round() as u16;
+                }
+            }
+            Message::ColumnDrop => {
+                if self.col_drag.take().is_some() | self.queue_drag.take().is_some() {
+                    self.save_settings();
+                }
+            }
+            Message::QueueGrab => self.queue_drag = Some((None, self.queue_width().round() as u16)),
+            Message::QueueRead(found) => {
+                for (path, tags) in found {
+                    let Some((title, artist, seconds)) = self.queue_info.get_mut(&path) else { continue };
+                    // what the library already knows stays; the file only fills gaps
+                    if self.settings.use_tags {
+                        if title.is_empty() {
+                            *title = tags.title.trim().to_string();
+                        }
+                        if artist.is_empty() {
+                            *artist = tags.artist.trim().to_string();
+                        }
+                    }
+                    if *seconds == 0 {
+                        *seconds = tags.duration;
+                    }
+                }
+            }
+            Message::CloseDevices => self.show_devices = false,
             Message::Scanned(id, t, skipped) => {
                 if id != self.scan_id {
                     return Task::none();
@@ -2421,7 +2759,11 @@ impl App {
             Message::Toggle(sw) => {
                 match sw {
                     Switch::GpuVideo | Switch::DirectVideo | Switch::Deinterlace => {}
-                    Switch::UseTags => self.settings.use_tags = !self.settings.use_tags,
+                    Switch::UseTags => {
+                        self.settings.use_tags = !self.settings.use_tags;
+                        // the queue's names are read again the new way
+                        self.queue_info.clear();
+                    }
                     Switch::ShowCovers => self.settings.show_covers = !self.settings.show_covers,
                 }
                 self.save_settings();
@@ -2486,6 +2828,7 @@ impl App {
                     self.notice = Some(format!("Could not remember the output device ({e})."));
                 }
                 self.device = name;
+                self.show_devices = false;
             }
             Message::ToggleFavourite(path) => self.toggle_favourite(path),
         }
@@ -2545,7 +2888,9 @@ impl cosmic::Application for App {
             station: None,
             show_queue: false,
             window_width: 1100.0,
-            vol_open: false,
+            col_drag: None,
+            queue_drag: None,
+            queue_info: std::collections::HashMap::new(),
             hide_video_queue: false,
             scan_wanted: false,
             devices: Vec::new(),
@@ -2553,6 +2898,9 @@ impl cosmic::Application for App {
             show_devices: false,
             pending_device: None,
             mini: false,
+            pending_size: None,
+            held_size: None,
+            size_switch: 0,
             shuffle: false,
             preloaded: None,
             adopting: false,
@@ -2592,6 +2940,9 @@ impl cosmic::Application for App {
             marquee_wait: [0; 2],
             begun: false,
             frame: None,
+            frame_held: None,
+            frame_sent: 0,
+            frame_shown: 0,
             direct: false,
             full_flag: Default::default(),
             video_size: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(video::pack_size(0, 0))),
@@ -2624,6 +2975,7 @@ impl cosmic::Application for App {
             info_seq: 0,
             saving: false,
             show_stats: false,
+            popups: Default::default(),
             stats_music: Default::default(),
             stats_video: Default::default(),
             confirm_delete: None,
@@ -2672,15 +3024,19 @@ impl cosmic::Application for App {
             engine::subscription().map(Message::Engine),
             mpris::subscription().map(Message::Mpris),
             video::subscription(self.settings.gpu_video, self.settings.direct_video, self.video_size.clone(), self.full_flag.clone()).map(Message::Video),
-            cosmic::iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
+            cosmic::iced::window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
         ];
-        // Escape also closes menus and panels when no video is shown
-        if (self.menu.is_some() || self.panel.is_some() || self.prefs.capturing.is_some() || self.about) && !self.video_on {
+        // Escape also closes menus and small windows when no video is shown
+        if (self.menu.is_some() || self.ask.is_some() || self.adding.is_some() || self.panel.is_some() || self.prefs.capturing.is_some() || self.about || self.show_devices) && !self.video_on {
             subs.push(cosmic::iced::event::listen_with(key_message));
         }
         if self.video_on {
             subs.push(cosmic::iced::event::listen_with(key_message));
             subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(500)).map(|_| Message::Tick));
+        }
+        // a song list column edge or the queue's edge follows the pointer until it is let go
+        if self.col_drag.is_some() || self.queue_drag.is_some() {
+            subs.push(cosmic::iced::event::listen_with(column_drag_message));
         }
         // the Now Playing lines only tick while one of them is wider than the bar
         if !self.video_on && (self.playing.is_some() || self.station.is_some()) && self.marquee_overflow.iter().any(|o| *o > 0.0) {
@@ -2689,29 +3045,50 @@ impl cosmic::Application for App {
         Subscription::batch(subs)
     }
 
+    fn on_close_requested(&self, id: cosmic::iced::window::Id) -> Option<Message> {
+        self.popup_of(id).map(Message::PopupClosed)
+    }
+
+    fn view_window(&self, id: cosmic::iced::window::Id) -> Element<'_, Message> {
+        if let Some(popup) = self.popup_of(id) {
+            return self.popup_view(popup);
+        }
+        widget::Space::new().width(Length::Fill).height(Length::Fill).into()
+    }
+
     fn on_app_exit(&mut self) -> Option<Message> {
         self.shutdown();
         None
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        // all of them, not only the shown one: a new notice behind an engine
+        // problem still sounds
+        let before: Vec<String> = self.all_messages().cloned().collect();
         let mut task = self.handle(message);
+        // a new notice or error sounds a cue; the text itself waits in the status bar
+        if has_new_message(&before, self.all_messages()) {
+            lapin_ux_core::sound::play(MESSAGE_SOUND);
+        }
         // a dropped station is tried again after a pause
         if let Some(wait) = self.reconnect_timer() {
             task = Task::batch([task, wait]);
         }
+        // new entries in the queue get their names and lengths
+        if let Some(read) = self.read_queue_info() {
+            task = Task::batch([task, read]);
+        }
+        // prompts, the playlist chooser, Properties and the statistics open
+        // and close their own windows
+        task = Task::batch([task, self.sync_popups()]);
         // the mini player has no menus, and the right-click menu goes with the picture
         let picture = self.video_on && (self.fullscreen || (self.pages.is_empty() && self.section == Section::Videos));
         if self.menu.is_some_and(|m| self.mini || (m.id == MenuId::Video && !picture)) {
             self.menu = None;
         }
-        // full screen is only for the picture, while prompts and the playlist chooser need the window
+        // full screen is only for the picture, and leaving it keeps the small windows in sight
         if self.fullscreen && (!self.video_on || self.ask.is_some() || self.adding.is_some() || self.panel.is_some()) {
             task = Task::batch([task, self.set_fullscreen(false)]);
-        }
-        // the mini player has no room for the prompt or a panel; resize after any full screen exit
-        if self.mini && (self.ask.is_some() || self.panel.is_some()) {
-            task = task.chain(self.do_action(Action::ToggleMini));
         }
         // only a window without its own background lets a surface below it be seen
         self.core.window.content_container = !self.surface_shown();
@@ -2728,6 +3105,33 @@ impl cosmic::Application for App {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        // the sizer is always there, so the page's widget state is kept
+        let page = cosmic::iced::widget::stack![self.window_page(), sizer::sizer(self.pending_size, Message::WindowSized)]
+            .width(Length::Fill)
+            .height(Length::Fill);
+        // Files dropped anywhere play; dropped on the queue they join it. One
+        // target for the whole window: an outer target would win over one inside it.
+        // Always a copy, so the file manager never deletes what was dropped.
+        use cosmic::iced::clipboard::dnd::DndAction;
+        widget::dnd_destination(page, vec![DROP_MIME.into()])
+            .action(DndAction::Copy)
+            .preferred_action(DndAction::Copy)
+            .on_finish(|_, data, _, x, _| Message::Dropped(x as f32, data))
+            .into()
+    }
+}
+
+impl App {
+    /// Puts back the usual minimum size and no maximum.
+    fn release_limits(&mut self) -> Task<Message> {
+        self.held_size = None;
+        let Some(id) = self.core.main_window_id() else { return Task::none() };
+        let least = if self.mini { MINI_SIZE } else { FULL_LEAST };
+        cosmic::iced::window::set_min_size(id, Some(least)).chain(cosmic::iced::window::set_max_size(id, None))
+    }
+
+    /// Everything the window shows.
+    fn window_page(&self) -> Element<'_, Message> {
         if self.fullscreen && self.video_on {
             let mut page = column::with_capacity(2);
             if let Some(msg) = &self.notice {
@@ -2739,13 +3143,10 @@ impl cosmic::Application for App {
             return container(lapin_ux_ui::a11y::group("Video", page)).width(Length::Fill).height(Length::Fill).into();
         }
         if self.mini {
-            let back = button::text("Full player").class(palette::btn(false)).padding([6, 12]).on_press(Message::Do(Action::ToggleMini));
-            let mut page = column::with_capacity(4).push(self.transport());
-            for msg in self.messages() {
-                page = page.push(container(text::body(msg.clone())).padding([4, 16]));
-            }
-            let page = page.push(container(back).padding([8, 12]));
-            return container(lapin_ux_ui::a11y::group("Mini player", column::with_capacity(2).push(titlebar()).push(page))).class(palette::background()).width(Length::Fill).height(Length::Fill).into();
+            // the title bar's box button goes back to the full player
+            // no room for messages here: the cue sounds, and the full player's status bar shows them
+            let page = column::with_capacity(1).push(self.transport());
+            return container(lapin_ux_ui::a11y::group("Mini player", column::with_capacity(2).push(titlebar(true)).push(page))).class(palette::background()).width(Length::Fill).height(Length::Fill).into();
         }
         let body = match self.pages.last() {
             Some(page) => self.page_view(page),
@@ -2757,45 +3158,30 @@ impl cosmic::Application for App {
         }
         main = main.push(container(body).width(Length::Fill).height(Length::Fill));
         if self.show_queue {
-            main = main.push(palette::vline()).push(container(self.queue_panel()).height(Length::Fill).class(palette::panel()));
+            // the queue draws its own edge, which is also where it is resized
+            main = main.push(container(self.queue_panel()).height(Length::Fill).class(palette::panel()));
         }
-        if self.show_devices {
-            main = main.push(palette::vline()).push(container(self.device_panel()).height(Length::Fill).class(palette::panel()));
-        }
-        let mut page = column::with_capacity(9).push(self.transport());
-        for msg in self.messages() {
-            page = page.push(container(text::body(msg.clone())).padding([4, 16]));
-        }
-        if let Some((kind, value)) = &self.ask {
-            let ask = row::with_capacity(3)
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .push(text_input::text_input(kind.label(), value).on_input(Message::AskInput).on_submit(|_| Message::AskSubmit).width(Length::Fill))
-                .push(crate::palette::primary("OK").on_press(Message::AskSubmit))
-                .push(crate::palette::plain("Cancel").on_press(Message::AskCancel));
-            page = page.push(container(ask).padding([4, 16]));
-        }
-        if self.ask.is_none() {
-            if let Some(bar) = self.add_bar() {
-                page = page.push(bar);
-            }
-        }
+        // nothing opens between the bar and the page: prompts, the playlist
+        // chooser and Properties have windows of their own, and the selection
+        // sits at the foot, over the status bar
+        let mut page = column::with_capacity(5).push(container(main).height(Length::Fill));
         if let Some(bar) = self.selection_bar() {
-            page = page.push(bar);
+            page = page.push(palette::line()).push(bar);
         }
-        if let Some(panel) = self.info_panel() {
-            page = page.push(panel);
-        }
-        // the statistics lie over the picture, and are listed here when it is not on screen
-        let picture = self.video_on && self.pages.is_empty() && self.section == Section::Videos;
-        if self.show_stats && !picture {
-            page = page.push(container(self.stats_card()).padding([4, 16]));
-        }
-        page = page.push(container(main).height(Length::Fill));
         page = page.push(palette::line()).push(status_bar(self));
+        // the output device list opens over the page, under its button. Always
+        // a stack, so opening it does not reset the page under it.
+        let mut under_bar = cosmic::iced::widget::stack![page].width(Length::Fill).height(Length::Fill);
+        if self.show_devices {
+            let backdrop = widget::mouse_area(widget::Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::CloseDevices).on_right_press(Message::CloseDevices);
+            // the list keeps a gap from the window's bottom and scrolls within what is left
+            let placed = container(self.device_drawer()).padding([4.0, DRAWER_RIGHT, 8.0, 0.0]).align_x(Alignment::End).width(Length::Fill).height(Length::Fill);
+            under_bar = under_bar.push(backdrop).push(placed);
+        }
+        let page = column::with_capacity(2).push(self.transport()).push(under_bar);
         // an open menu is drawn over everything under the bar
         let below = self.with_bar_menu(page.into());
-        let page = column::with_capacity(3).push(titlebar()).push(self.menu_bar()).push(below);
+        let page = column::with_capacity(3).push(titlebar(false)).push(self.menu_bar()).push(below);
         let mut page = cosmic::iced::widget::stack![page].width(Length::Fill).height(Length::Fill);
         if self.about {
             page = page.push(about_dialog());
@@ -2811,7 +3197,7 @@ fn about_dialog<'a>() -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .push(widget::text::title4("About Lapin Media Player").width(Length::Fill))
         .push(button::icon(crate::icons::get("lapin-window-close")).name("Close").on_press(close.clone()).class(palette::flat()));
-    let tile = container(lapin_ux_ui::a11y::hidden(crate::icons::cover("audio-x-generic-symbolic", 40))).center(Length::Fixed(84.0)).class(palette::cover("Lapin Media Player", 18.0));
+    let tile = lapin_ux_ui::a11y::hidden(crate::icons::app(84));
     let small = |s: &'static str| text::caption(s).width(Length::Fill);
     let notes = column::with_capacity(3)
         .spacing(8)
@@ -2839,28 +3225,51 @@ fn about_dialog<'a>() -> Element<'a, Message> {
     scrim.into()
 }
 
-/// The line along the bottom: what is playing, or that the player is ready.
+/// The line along the bottom: the latest notice or error, or else what is
+/// playing (or that the player is ready). While a message shows, what is
+/// playing moves to the right end.
 fn status_bar(app: &App) -> Element<'_, Message> {
     let what = if app.playing.is_some() || app.station.is_some() {
-        format!("{}: {}", if app.now.paused { "Paused" } else { "Playing" }, app.now.title)
+        format!("{}: {}", if app.now.paused { "Paused" } else { "Playing" }, app.shown().title)
     } else {
         "Ready".to_owned()
     };
-    container(palette::caption(what).wrapping(cosmic::iced::widget::text::Wrapping::None)).padding([4, 12]).width(Length::Fill).class(palette::panel()).into()
+    let messages: Vec<&str> = app.messages().map(String::as_str).collect();
+    let line: Element<'_, Message> = if messages.is_empty() {
+        palette::caption(what).wrapping(cosmic::iced::widget::text::Wrapping::None).into()
+    } else {
+        // a message can be long, so it wraps rather than being cut off
+        row::with_capacity(2)
+            .spacing(12)
+            .push(palette::caption(messages.join("  ·  ")).wrapping(cosmic::iced::widget::text::Wrapping::WordOrGlyph).width(Length::Fill))
+            .push(palette::caption(what).wrapping(cosmic::iced::widget::text::Wrapping::None))
+            .into()
+    };
+    container(line).padding([4, 12]).width(Length::Fill).class(palette::panel()).into()
+}
+
+/// The sound event (freedesktop name) for a new notice or error.
+const MESSAGE_SOUND: &str = "dialog-warning";
+
+/// Whether a message is up now that was not up before.
+fn has_new_message<'a>(before: &[String], mut now: impl Iterator<Item = &'a String>) -> bool {
+    now.any(|m| !before.contains(m))
 }
 
 /// The window's own title bar: the title, dragged to move the window, and the
-/// minimise, maximise and close buttons. Double click maximises.
-fn titlebar<'a>() -> Element<'a, Message> {
+/// mini player, minimise, maximise and close buttons. Double click maximises.
+/// The mini player can't be maximised, so it has no maximise button.
+fn titlebar<'a>(mini: bool) -> Element<'a, Message> {
     let name = row::with_capacity(2)
         .spacing(8)
         .padding([0, 0, 0, 6])
         .align_y(Alignment::Center)
-        .push(crate::icons::icon("audio-x-generic-symbolic", 14))
+        .push(lapin_ux_ui::a11y::hidden(crate::icons::app(16)))
         .push(text::body("Media Player").size(13).font(cosmic::font::semibold()));
-    let drag = widget::mouse_area(container(name).width(Length::Fill).height(Length::Fill).align_y(Alignment::Center))
-        .on_press(Message::WindowDrag)
-        .on_double_click(Message::WindowMaximise);
+    let mut drag = widget::mouse_area(container(name).width(Length::Fill).height(Length::Fill).align_y(Alignment::Center)).on_press(Message::WindowDrag);
+    if !mini {
+        drag = drag.on_double_click(Message::WindowMaximise);
+    }
     // The window glyphs come from the player's own icon set, so they line up
     // and look the same whatever icon theme is installed (white on the close
     // button's red, since they take the text colour).
@@ -2873,12 +3282,14 @@ fn titlebar<'a>() -> Element<'a, Message> {
             .on_press(msg)
             .class(class)
     };
-    let controls = row::with_capacity(4)
+    let mut controls = row::with_capacity(4)
         .spacing(2)
-        .push(win("lapin-window-mini", "Mini player", Message::Do(Action::ToggleMini), palette::flat()))
-        .push(win("lapin-window-minimise", "Minimise the window", Message::WindowMinimise, palette::flat()))
-        .push(win("lapin-window-maximise", "Maximise the window", Message::WindowMaximise, palette::flat()))
-        .push(win("lapin-window-close", "Close the window", Message::WindowClose, palette::close_button()));
+        .push(win("lapin-window-mini", if mini { "Full player" } else { "Mini player" }, Message::Do(Action::ToggleMini), palette::flat()))
+        .push(win("lapin-window-minimise", "Minimise the window", Message::WindowMinimise, palette::flat()));
+    if !mini {
+        controls = controls.push(win("lapin-window-maximise", "Maximise the window", Message::WindowMaximise, palette::flat()));
+    }
+    let controls = controls.push(win("lapin-window-close", "Close the window", Message::WindowClose, palette::close_button()));
     let bar = container(row::with_capacity(2).spacing(8).padding([0, 6]).align_y(Alignment::Center).push(drag).push(controls))
         .width(Length::Fill)
         .height(Length::Fixed(40.0))
@@ -2894,6 +3305,15 @@ fn key_message(event: cosmic::iced::Event, status: cosmic::iced::event::Status, 
     match event {
         Event::Mouse(mouse::Event::CursorMoved { .. }) => Some(Message::Activity),
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) if status == cosmic::iced::event::Status::Ignored => Some(key_to_message(&key, modifiers.is_empty())),
+        _ => None,
+    }
+}
+
+fn column_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event::Status, _id: cosmic::iced::window::Id) -> Option<Message> {
+    use cosmic::iced::{Event, mouse};
+    match event {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::ColumnMove(position.x)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left) | mouse::Event::CursorLeft) => Some(Message::ColumnDrop),
         _ => None,
     }
 }
@@ -2933,14 +3353,50 @@ fn main() -> cosmic::iced::Result {
         .init();
     let start: Vec<String> = std::env::args().skip(1).map(|a| open_target(&a)).collect();
     cosmic::app::run::<App>(
-        Settings::default().size(Size::new(1100.0, 720.0)).size_limits(cosmic::iced::Limits::NONE.min_width(FULL_LEAST.width).min_height(FULL_LEAST.height)),
+        Settings::default().size(FULL_SIZE).size_limits(cosmic::iced::Limits::NONE.min_width(FULL_LEAST.width).min_height(FULL_LEAST.height)),
         start,
     )
+}
+
+/// What becomes of a notice when the next item starts or loads. The mini player
+/// can't show one, so there it waits for the full player, however many items
+/// go by first.
+fn notice_for_next_item(notice: Option<String>, mini: bool) -> Option<String> {
+    if mini { notice } else { None }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_lists_its_paths_and_addresses() {
+        let data = b"# from a file manager\r\nfile:///home/me/My%20Song.mp3\r\n\r\nhttps://example.com/stream\r\nfile:///tmp/100%25\n";
+        assert_eq!(dropped_targets(data), ["/home/me/My Song.mp3", "https://example.com/stream", "/tmp/100%"]);
+    }
+
+    #[test]
+    fn a_notice_is_kept_through_track_changes_only_in_the_mini_player() {
+        let notice = || Some("This station could not be played.".to_string());
+        // two items start and load in the mini player: still waiting
+        let mut kept = notice();
+        for _ in 0..4 {
+            kept = notice_for_next_item(kept, true);
+        }
+        assert_eq!(kept, notice());
+        assert_eq!(notice_for_next_item(notice(), false), None);
+        assert_eq!(notice_for_next_item(None, true), None);
+    }
+
+    #[test]
+    fn only_a_message_that_was_not_up_before_sounds_the_cue() {
+        let old = vec!["The settings could not be saved.".to_string()];
+        let new = "That folder is already in the library.".to_string();
+        assert!(!has_new_message(&old, old.iter()));
+        assert!(!has_new_message(&old, std::iter::empty()));
+        assert!(has_new_message(&old, [&old[0], &new].into_iter()));
+        assert!(has_new_message(&[], std::iter::once(&new)));
+    }
 
     #[test]
     fn videos_wait_for_the_video_engine_and_fall_back_only_when_it_failed() {
@@ -2976,6 +3432,76 @@ mod tests {
 
     fn app(start: Vec<String>) -> App {
         <App as cosmic::Application>::init(Core::default(), start).0
+    }
+
+    #[test]
+    fn mini_player_cannot_be_maximised_and_builds() {
+        let mut app = app(Vec::new());
+        app.mini = true;
+        app.window_width = MINI_SIZE.width;
+        let _ = cosmic::Application::view(&app);
+        assert!(app.do_action(Action::Maximise).units() == 0);
+        assert!(app.handle(Message::WindowMaximise).units() == 0);
+    }
+
+    #[test]
+    fn small_windows_open_close_and_build() {
+        use popup::Popup;
+        let mut app = app(Vec::new());
+        app.mini = true;
+        let song = playlists::Song { title: "One".into(), artist: String::new(), target: "/music/one.mp3".into(), video: false };
+        app.adding = Some(vec![song.clone()]);
+        let _ = app.sync_popups();
+        assert!(app.popups[Popup::Add.index()].is_some());
+        let _ = app.popup_view(Popup::Add);
+        // naming a new playlist takes over from the chooser, in its own window
+        let _ = app.handle(Message::AddToNew);
+        let _ = app.sync_popups();
+        assert!(app.popups[Popup::Add.index()].is_none());
+        let (id, title) = app.popups[Popup::Ask.index()].clone().expect("prompt window");
+        assert_eq!(title, "New playlist");
+        let _ = app.popup_view(Popup::Ask);
+        // OK waits for a name: an empty answer leaves the window open
+        let _ = app.handle(Message::AskInput("  ".into()));
+        let _ = app.handle(Message::AskSubmit);
+        assert!(app.ask.is_some());
+        // the window manager closing it cancels the prompt, and the mini player stays
+        let _ = app.handle(cosmic::Application::on_close_requested(&app, id).expect("its own window"));
+        assert!(app.ask.is_none() && app.adding.is_none() && app.mini);
+        let _ = app.sync_popups();
+        assert!(app.popups.iter().all(Option::is_none));
+        // the selection sits at the foot of a narrow window
+        app.mini = false;
+        app.window_width = NARROW_WIDTH - 1.0;
+        app.selection = Some(vec![song]);
+        let _ = cosmic::Application::view(&app);
+    }
+
+    #[test]
+    fn properties_tabs_stay_on_the_same_item() {
+        use popup::Popup;
+        let mut app = app(Vec::new());
+        let file = Item::new("One".into(), String::new(), "/music/one.mp3".into(), Kind::Audio);
+        app.panel = Some(info::Panel::Properties { item: file, rows: vec![("Size".into(), "1 KB".into())], loading: false });
+        let _ = app.sync_popups();
+        let _ = app.popup_view(Popup::Info);
+        let _ = app.handle(Message::Info(info::Msg::TagsTab));
+        assert!(matches!(app.panel, Some(info::Panel::Tags(_))));
+        let _ = app.popup_view(Popup::Info);
+        // the tab that is already open does nothing
+        let _ = app.handle(Message::Info(info::Msg::TagsTab));
+        assert!(matches!(app.panel, Some(info::Panel::Tags(_))));
+        // Cancel goes back to Properties for the same file
+        let _ = app.handle(Message::Info(info::Msg::PropertiesTab));
+        assert!(matches!(&app.panel, Some(info::Panel::Properties { item, .. }) if item.target == "/music/one.mp3"));
+        // a station has no tags to edit
+        let station = Item::new("Radio".into(), String::new(), "https://example.com/live".into(), Kind::Audio);
+        app.panel = Some(info::Panel::Properties { item: station, rows: Vec::new(), loading: false });
+        let _ = app.popup_view(Popup::Info);
+        let _ = app.handle(Message::Info(info::Msg::TagsTab));
+        assert!(matches!(app.panel, Some(info::Panel::Properties { .. })));
+        let _ = app.handle(Message::Info(info::Msg::Close));
+        assert!(app.panel.is_none());
     }
 
     #[test]
@@ -3081,19 +3607,35 @@ mod tests {
         let (video, _commands) = engine::Engine::channel();
         app.video = Some(video);
         let pending = std::sync::Arc::default();
-        let frame = || video::Out::Frame(video::Picture::Image(cosmic::widget::image::Handle::from_rgba(1, 1, vec![0; 4])), video::Ticket::take(&pending));
+        let picture = || video::Picture::Image(cosmic::widget::image::Handle::from_rgba(1, 1, vec![0; 4]));
+        let frame = || video::Out::Frame(picture(), video::Ticket::take(&pending));
         let item = |n: &str| Item::new(n.into(), String::new(), format!("/videos/{n}.mkv"), Kind::Video);
         app.start_item(None, item("a"), false);
         app.engine_event(engine::Event::Started);
-        app.video_out(frame());
+        let _ = app.video_out(frame());
+        // shown only once it is on the graphics card
+        assert!(app.frame.is_none());
+        let first = app.frame_sent;
+        app.frame_ready(first, picture(), None);
         assert!(app.frame.is_some());
+        // one sent before the next file started, ready after it
+        let _ = app.video_out(frame());
+        let late = app.frame_sent;
         app.start_item(None, item("b"), false);
         assert!(app.video_on && app.frame.is_none());
         // one still on its way from the first video
-        app.video_out(frame());
-        assert!(app.frame.is_none());
+        let _ = app.video_out(frame());
+        assert_eq!(app.frame_sent, late);
         app.engine_event(engine::Event::Started);
-        app.video_out(frame());
+        app.frame_ready(late, picture(), None);
+        assert!(app.frame.is_none());
+        let _ = app.video_out(frame());
+        let (older, newer) = (app.frame_sent, app.frame_sent + 1);
+        let _ = app.video_out(frame());
+        // an upload that finishes after a newer one is not shown over it
+        app.frame_ready(newer, picture(), None);
+        app.frame_ready(older, picture(), None);
+        assert_eq!(app.frame_shown, newer);
         assert!(app.frame.is_some());
     }
 
@@ -3106,9 +3648,9 @@ mod tests {
             let ready = video::Out::Event(engine::Event::Ready(video));
             if failure_first {
                 app.engine_event(engine::Event::Failed("no mpv".into()));
-                app.video_out(ready);
+                let _ = app.video_out(ready);
             } else {
-                app.video_out(ready);
+                let _ = app.video_out(ready);
                 app.engine_event(engine::Event::Failed("no mpv".into()));
             }
             assert!(app.video_on);
