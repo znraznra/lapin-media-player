@@ -20,6 +20,8 @@ pub(super) enum MenuId {
     Help,
     /// Opened by a right-click on the video, so it is not in the bar.
     Video,
+    /// Opened by a right-click on a track row, so it is not in the bar.
+    Track,
 }
 
 impl MenuId {
@@ -36,6 +38,7 @@ impl MenuId {
             MenuId::Window => "Window",
             MenuId::Help => "Help",
             MenuId::Video => "Video",
+            MenuId::Track => "Track",
         }
     }
 
@@ -50,7 +53,7 @@ impl MenuId {
             MenuId::Playlist => 72.0,
             MenuId::Window => 74.0,
             MenuId::Controls => 78.0,
-            MenuId::Video => 0.0,
+            MenuId::Video | MenuId::Track => 0.0,
         }
     }
 }
@@ -391,7 +394,69 @@ impl App {
                 ]);
                 list
             }
+            MenuId::Track => self.track_menu_entries(),
         }
+    }
+
+    /// The right-click menu for a track row. It acts on the selection, and each
+    /// item is there only when it applies to that selection.
+    fn track_menu_entries(&self) -> Vec<Entry> {
+        use Entry::Line;
+        let songs = self.chosen_songs();
+        let mut groups: Vec<Vec<Entry>> = vec![vec![item("Play", Message::PlaySelection), item("Add to queue", Message::PlayLater)]];
+        if let [song] = songs.as_slice() {
+            let mut one = Vec::new();
+            if self.can_edit_tags() {
+                one.push(item("Tags and cover art...", Message::Info(info::Msg::Edit)));
+            }
+            if !song.target.contains("://") {
+                one.push(item("Show in folder", Message::ShowSelectedFolder));
+            }
+            if !one.is_empty() {
+                groups.push(one);
+            }
+        }
+        if matches!(self.pages.last(), Some(pages::Page::Playlist(_))) {
+            groups.push(vec![item("Remove from playlist", Message::RemoveSelected)]);
+        }
+        // a line between the groups, and none at the ends
+        groups.into_iter().enumerate().flat_map(|(n, group)| (n > 0).then_some(Line).into_iter().chain(group)).collect()
+    }
+
+    /// The Track menu, placed where the row was right-clicked.
+    pub(super) fn track_menu_layer(&self) -> Option<Element<'_, Message>> {
+        let menu = self.menu.filter(|m| m.id == MenuId::Track)?;
+        let (left, top, bottom) = place(self.menu_at, self.window_size);
+        let mut placed = container(self.menu_panel(menu)).width(Length::Fill).height(Length::Fill);
+        placed = match bottom {
+            Some(bottom) => placed.padding([0.0, 0.0, bottom, left]).align_y(Alignment::End),
+            None => placed.padding([top, 0.0, 0.0, left]),
+        };
+        Some(cosmic::iced::widget::stack![backdrop(), placed].width(Length::Fill).height(Length::Fill).into())
+    }
+
+    /// Chooses rows the way file managers do: a click picks one, Ctrl adds or
+    /// removes one, and Shift takes everything from the anchor to here.
+    pub(super) fn choose_row(&mut self, items: &[Item], i: usize) {
+        let song = song_of(&items[i]);
+        let anchor = self.anchor.as_ref().and_then(|a| items.iter().position(|it| &it.target == a));
+        if self.modifiers.control() {
+            let mut songs = self.selection.clone().unwrap_or_default();
+            match songs.iter().position(|s| s.target == song.target) {
+                Some(p) => {
+                    songs.remove(p);
+                }
+                None => songs.push(song),
+            }
+            self.selection = (!songs.is_empty()).then_some(songs);
+        } else if let (true, Some(a)) = (self.modifiers.shift(), anchor) {
+            let (lo, hi) = (a.min(i), a.max(i));
+            self.selection = Some(items[lo..=hi].iter().map(song_of).collect());
+            return;
+        } else {
+            self.selection = Some(vec![song]);
+        }
+        self.anchor = Some(items[i].target.clone());
     }
 
     fn transport_entries(&self) -> Vec<Entry> {
@@ -581,7 +646,7 @@ impl App {
         // Always a stack, so that opening a menu does not reset the page under
         // it, such as how far it is scrolled.
         let mut layers = cosmic::iced::widget::stack![below];
-        if let Some(menu) = self.menu.filter(|m| m.id != MenuId::Video) {
+        if let Some(menu) = self.menu.filter(|m| !matches!(m.id, MenuId::Video | MenuId::Track)) {
             let placed = container(self.menu_panel(menu)).padding([0.0, 0.0, 8.0, menu_left(menu.id)]).width(Length::Fill).height(Length::Fill);
             layers = layers.push(backdrop()).push(placed);
         }
@@ -699,6 +764,33 @@ mod tests {
         assert_eq!(place(Point::new(900.0, 500.0), area), (600.0, 0.0, Some(100.0)));
         // too narrow for either side: the left edge
         assert_eq!(place(Point::new(200.0, 100.0), Size::new(400.0, 600.0)).0, 0.0);
+    }
+
+    #[test]
+    fn the_track_menu_offers_only_what_applies() {
+        fn labels(entries: Vec<Entry>) -> Vec<String> {
+            entries.into_iter().filter_map(|e| match e {
+                Entry::Item { label, .. } => Some(label),
+                _ => None,
+            }).collect()
+        }
+        let mut app = app();
+        let one = Song { title: "A".into(), artist: "B".into(), target: "/music/a.flac".into(), video: false };
+        let two = Song { target: "/music/b.flac".into(), ..one.clone() };
+        app.selection = Some(vec![one.clone()]);
+        let single = labels(app.track_menu_entries());
+        assert!(single.contains(&"Show in folder".to_string()));
+        assert!(!single.contains(&"Remove from playlist".to_string()));
+        app.selection = Some(vec![one.clone(), two]);
+        let several = labels(app.track_menu_entries());
+        assert!(!several.contains(&"Show in folder".to_string()));
+        assert!(!several.contains(&"Tags and cover art...".to_string()));
+        app.pages = vec![pages::Page::Playlist(1)];
+        assert!(labels(app.track_menu_entries()).contains(&"Remove from playlist".to_string()));
+        // a stream has no folder to show
+        app.pages.clear();
+        app.selection = Some(vec![Song { target: "https://radio.example/stream".into(), ..one }]);
+        assert!(!labels(app.track_menu_entries()).contains(&"Show in folder".to_string()));
     }
 
     #[test]

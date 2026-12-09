@@ -444,7 +444,7 @@ impl App {
             let pick = format!("{list}:{i}:{target}");
             let chosen = self.picked.as_deref() == Some(pick.as_str());
             let play = button::custom(container(content).clip(true)).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(pick.clone(), items.clone(), i)).on_press_down(Message::TrackDown(items[i].clone()));
-            let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some((pick.clone(), items[i].clone())))).on_exit(Message::LeaveItem(pick));
+            let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some((pick.clone(), items[i].clone())))).on_exit(Message::LeaveItem(pick)).on_right_press(Message::RowMenu(items[i].clone()));
             let star = button::icon(crate::icons::get(if fav { "starred-symbolic" } else { "non-starred-symbolic" }))
                 .name(if fav { "Remove from favourites" } else { "Add to favourites" })
                 .on_press(Message::ToggleFavourite(key));
@@ -779,7 +779,7 @@ impl App {
                 let key = format!("playlist:{id}:{i}:{target}");
                 let chosen = self.picked.as_deref() == Some(key.as_str());
                 let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(key.clone(), items.clone(), i)).on_press_down(Message::TrackDown(items[i].clone()));
-                let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some((key.clone(), items[i].clone())))).on_exit(Message::LeaveItem(key));
+                let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some((key.clone(), items[i].clone())))).on_exit(Message::LeaveItem(key)).on_right_press(Message::RowMenu(items[i].clone()));
                 let up = button::icon(crate::icons::get("go-up-symbolic")).name("Move up").on_press_maybe((i > 0).then_some(Message::MoveSong(id, i, true)));
                 let down = button::icon(crate::icons::get("go-down-symbolic")).name("Move down").on_press_maybe((i < last).then_some(Message::MoveSong(id, i, false)));
                 let remove = button::icon(crate::icons::get("list-remove-symbolic")).name("Remove from playlist").on_press(Message::RemoveSong(id, i));

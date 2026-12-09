@@ -459,6 +459,14 @@ enum Message {
     /// A track row was pressed down: a drag from it may start.
     TrackDown(Item),
     TrackRelease,
+    /// A track row was right-clicked: the menu opens for the selection it is in.
+    RowMenu(Item),
+    /// The Track menu's items, for the selection.
+    PlaySelection,
+    RemoveSelected,
+    ShowSelectedFolder,
+    /// The Ctrl or Shift key went down or up, for choosing several rows.
+    Modifiers(cosmic::iced::keyboard::Modifiers),
     PlayStation(usize),
     PlayPause,
     Next,
@@ -557,6 +565,12 @@ struct App {
     menu: Option<Menu>,
     /// Where the right-click menu opens.
     menu_at: Point,
+    /// The whole window's size, to place the Track menu.
+    window_size: Size,
+    /// Keys held down, for choosing several rows with Ctrl or Shift.
+    modifiers: cosmic::iced::keyboard::Modifiers,
+    /// The track a selection grew from, for Shift-click.
+    anchor: Option<String>,
     /// Where the pointer last was over the picture, and the size of that area.
     pointer: Point,
     area: Size,
@@ -2671,6 +2685,7 @@ impl App {
             Message::WindowResized(id, _) if self.core.main_window_id() != Some(id) => {}
             Message::WindowResized(_, size) => {
                 self.window_width = size.width;
+                self.window_size = size;
                 let reached = self.held_size.is_some_and(|h| (h.width - size.width).abs() < 1.0 && (h.height - size.height).abs() < 1.0);
                 if reached {
                     return self.release_limits();
@@ -2731,9 +2746,52 @@ impl App {
                 if double {
                     self.play_list(items.as_ref().clone(), i);
                 } else {
+                    self.choose_row(items.as_slice(), i);
                     self.last_pick = Some((key, now));
                 }
             }
+            Message::RowMenu(item) => {
+                // a right-click on a row outside the selection selects only that row
+                let inside = self.selection.as_ref().is_some_and(|s| s.iter().any(|x| x.target == item.target));
+                if !inside {
+                    self.selection = Some(vec![song_of(&item)]);
+                    self.anchor = Some(item.target.clone());
+                }
+                self.menu_at = self.pointer;
+                self.bar_menu = None;
+                self.menu = Some(Menu { id: MenuId::Track, sub: None });
+            }
+            Message::PlaySelection => {
+                let items: Vec<Item> = self.chosen_songs().iter().map(|s| item_of(s)).collect();
+                self.selection = None;
+                if !items.is_empty() {
+                    self.play_list(items, 0);
+                }
+            }
+            Message::ShowSelectedFolder => {
+                let songs = self.chosen_songs();
+                if let [song] = songs.as_slice() {
+                    if !song.target.contains("://") {
+                        return cosmic::iced::Task::future(menus::show_in_folder(PathBuf::from(&song.target))).discard();
+                    }
+                }
+            }
+            Message::RemoveSelected => {
+                if let Some(pages::Page::Playlist(id)) = self.pages.last().cloned() {
+                    let targets: Vec<String> = self.chosen_songs().into_iter().map(|s| s.target).collect();
+                    let at: Vec<usize> = self.playlists.get(id).map(|p| p.songs.iter().enumerate().filter(|(_, s)| targets.contains(&s.target)).map(|(i, _)| i).collect()).unwrap_or_default();
+                    // from the end, so each index is still right when it is used
+                    self.change_playlists(|p| {
+                        let mut changed = false;
+                        for i in at.into_iter().rev() {
+                            changed |= p.remove_song(id, i);
+                        }
+                        changed
+                    });
+                    self.selection = None;
+                }
+            }
+            Message::Modifiers(m) => self.modifiers = m,
             Message::HoverItem(item) => self.hover_item = item,
             Message::LeaveItem(key) => {
                 if self.hover_item.as_ref().is_some_and(|(k, _)| *k == key) {
@@ -2953,6 +3011,9 @@ impl cosmic::Application for App {
             section: Section::ListenNow,
             menu: None,
             menu_at: Point::ORIGIN,
+            window_size: Size::ZERO,
+            modifiers: Default::default(),
+            anchor: None,
             pointer: Point::ORIGIN,
             area: Size::ZERO,
             selection: None,
@@ -3120,6 +3181,8 @@ impl cosmic::Application for App {
         if self.col_drag.is_some() || self.queue_drag.is_some() {
             subs.push(cosmic::iced::event::listen_with(column_drag_message));
         }
+        // Ctrl and Shift held down choose several rows
+        subs.push(cosmic::iced::event::listen_with(modifier_message));
         // a track row under the pointer, or a drag from one, follows the pointer
         if self.hover_item.is_some() || self.track_drag.is_some() {
             subs.push(cosmic::iced::event::listen_with(track_drag_message));
@@ -3269,6 +3332,9 @@ impl App {
         let below = self.with_bar_menu(page.into());
         let page = column::with_capacity(3).push(titlebar(false)).push(self.menu_bar()).push(below);
         let mut page = cosmic::iced::widget::stack![page].width(Length::Fill).height(Length::Fill);
+        if let Some(layer) = self.track_menu_layer() {
+            page = page.push(layer);
+        }
         if self.about {
             page = page.push(about_dialog());
         }
@@ -3411,6 +3477,24 @@ fn track_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event::
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::TrackRelease),
         _ => None,
     }
+}
+
+fn modifier_message(event: cosmic::iced::Event, _status: cosmic::iced::event::Status, _id: cosmic::iced::window::Id) -> Option<Message> {
+    use cosmic::iced::{Event, keyboard};
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Modifiers(m)),
+        _ => None,
+    }
+}
+
+/// A row's item as a playlist song, for the selection.
+fn song_of(item: &Item) -> playlists::Song {
+    playlists::Song { title: item.title.clone(), artist: item.artist.clone(), target: item.target.clone(), video: item.kind == Kind::Video }
+}
+
+/// A selected song as a row's item, to play it.
+fn item_of(song: &playlists::Song) -> Item {
+    Item::new(song.title.clone(), song.artist.clone(), song.target.clone(), if song.video { Kind::Video } else { Kind::Audio })
 }
 
 fn key_to_message(key: &cosmic::iced::keyboard::Key, plain: bool) -> Message {
