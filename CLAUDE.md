@@ -20,8 +20,11 @@ is not pitched as a copy of any other operating system.
 ## Things that must stay true
 
 - The player writes only its own folders. Never write a shared COSMIC
-  (`com.system76.*`) or GTK/dconf setting, the user's `mimeapps.list`, or
-  `~/.config/mpv`. A new shared setting would first need an entry in `items()` in
+  (`com.system76.*`) or GTK/dconf setting, or `~/.config/mpv`. The one exception
+  is File types: at the user's explicit request (2026-12-09), Apply sets the
+  ticked audio and video types in the user's `mimeapps.list` and in COSMIC's
+  desktop-specific `lapinux:cosmic-mimeapps.list` when it exists. Nothing else
+  in `mimeapps.list` is changed. A new shared setting would first need an entry in `items()` in
   Lapin UX's `tools/lapin-ux-uninstall`.
 - Nothing leaves the computer until the user asks for it.
 - Lapin UX goes by the package name `lapin-media-player`, the program name
@@ -59,3 +62,8 @@ is not pitched as a copy of any other operating system.
 - `shellcheck -S warning -s bash -e SC2034,SC2154,SC2164 packaging/arch/PKGBUILD`
 - A local build uses your machine's `makepkg` flags, so never publish one.
 - Video on real hardware can't be checked by a build. List what to retest.
+
+<!-- claude-reflect: learned rules (saved from the band; edit freely) -->
+## Learned rules
+- Lapin Media Player must allow only one running instance at a time.
+<!-- end claude-reflect -->

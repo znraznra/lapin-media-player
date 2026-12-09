@@ -157,7 +157,7 @@ pub struct Settings {
     /// Width of the queue beside the page, in pixels.
     pub queue_width: u16,
     /// Audio and video types chosen to open here by default. Apply writes them
-    /// to the system defaults file for Lapin UX sessions.
+    /// to the shared system defaults file (and the user's own mimeapps.list).
     pub file_types: Vec<String>,
 }
 

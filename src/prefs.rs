@@ -606,7 +606,7 @@ impl App {
             Msg::FormatsApplied(result) => {
                 self.prefs.applying = false;
                 self.prefs.formats_status = Some(match result {
-                    Ok(()) => "Saved. The file types you ticked open in Lapin Media Player in a Lapin UX session.".into(),
+                    Ok(()) => "Saved. The file types you ticked now open in Lapin Media Player.".into(),
                     Err(why) => why,
                 });
             }
@@ -790,7 +790,7 @@ impl App {
         let total = self.prefs.formats.len();
         let mut out = vec![heading("Opened by default")];
         out.push(note(format!(
-            "Tick the file types Lapin Media Player should open by default. Apply makes them the defaults for Lapin UX sessions, and asks for an administrator password to write them. {} of {total} ticked.",
+            "Tick the file types Lapin Media Player should open by default. Apply makes them the defaults for every desktop, and asks for an administrator password only to write the shared defaults file. {} of {total} ticked.",
             chosen.len()
         )));
         out.push(setting(

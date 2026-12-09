@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The defaults file every desktop reads (the shared `mimeapps.list` name).
@@ -154,16 +155,9 @@ pub fn associations(text: &str) -> BTreeSet<String> {
 /// the old defaults in place. Only the path, passed as `$1`, is ever used.
 const WRITE_SCRIPT: &str = r#"cat > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; exit 1; }"#;
 
-/// Writes the defaults file. When it already gives these defaults, nothing is
-/// asked for. Otherwise `pkexec` asks for an administrator password and the
-/// script above writes the file. Errors are shown to the person as they are.
-pub fn apply(chosen: &[String]) -> Result<(), String> {
-    let wanted: BTreeSet<String> = chosen.iter().filter(|t| is_media(t)).cloned().collect();
-    let current = std::fs::read_to_string(SYSTEM_FILE).map(|t| associations(&t)).unwrap_or_default();
-    if current == wanted {
-        return Ok(());
-    }
-    let text = file_text(chosen);
+/// Writes the shared defaults file through pkexec, which asks for the
+/// administrator password. Errors are shown to the person as they are.
+fn write_system(text: &str) -> Result<(), String> {
     let mut child = Command::new("pkexec")
         .args(["/bin/sh", "-c", WRITE_SCRIPT, "sh", SYSTEM_FILE])
         .stdin(Stdio::piped())
@@ -185,6 +179,117 @@ pub fn apply(chosen: &[String]) -> Result<(), String> {
     }
     let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
     Err(if why.is_empty() { "Nothing was changed. The defaults could not be written.".into() } else { format!("Nothing was changed: {why}") })
+}
+
+/// Sets each chosen type to this player in the `[Default Applications]` section
+/// of a mimeapps file. Other types, other sections and comments are kept as
+/// they are, and the section is created when the file has none.
+pub fn with_user_defaults(text: &str, chosen: &BTreeSet<String>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut section = String::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut has_defaults = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if section == "Default Applications" {
+                push_missing(&mut out, chosen, &seen);
+            }
+            section = trimmed[1..trimmed.len() - 1].to_string();
+            has_defaults |= section == "Default Applications";
+            out.push(line.to_string());
+            continue;
+        }
+        if section == "Default Applications" {
+            if let Some((mime, _)) = trimmed.split_once('=') {
+                let mime = mime.trim();
+                if chosen.contains(mime) {
+                    seen.insert(mime.to_string());
+                    out.push(format!("{mime}={DESKTOP_ID}"));
+                    continue;
+                }
+            }
+        }
+        out.push(line.to_string());
+    }
+    if section == "Default Applications" {
+        push_missing(&mut out, chosen, &seen);
+    }
+    if !has_defaults {
+        if out.last().is_some_and(|l| !l.trim().is_empty()) {
+            out.push(String::new());
+        }
+        out.push("[Default Applications]".into());
+        push_missing(&mut out, chosen, &seen);
+    }
+    let mut result = out.join("\n");
+    result.push('\n');
+    result
+}
+
+fn push_missing(out: &mut Vec<String>, chosen: &BTreeSet<String>, seen: &BTreeSet<String>) {
+    for mime in chosen.iter().filter(|m| !seen.contains(*m)) {
+        out.push(format!("{mime}={DESKTOP_ID}"));
+    }
+}
+
+/// The person's own mimeapps files that name apps for these types: the main
+/// one, and the desktop-specific one that COSMIC's file manager reads (named
+/// after the whole XDG_CURRENT_DESKTOP, lowercased) when it exists.
+pub fn user_files() -> Vec<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    let Some(config) = config else { return Vec::new() };
+    let mut files = vec![config.join("mimeapps.list")];
+    if let Ok(desktop) = std::env::var("XDG_CURRENT_DESKTOP") {
+        let path = config.join(format!("{}-mimeapps.list", desktop.to_ascii_lowercase()));
+        if path.exists() {
+            files.push(path);
+        }
+    }
+    files
+}
+
+/// Updates one of the person's mimeapps files. Nothing is asked for: the file
+/// is in their own folder. It is only rewritten when something changes.
+fn write_user_file(path: &Path, chosen: &BTreeSet<String>) -> Result<(), String> {
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    let old = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
+    };
+    let new = with_user_defaults(&old, chosen);
+    if new == old {
+        return Ok(());
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".new");
+    let tmp = PathBuf::from(tmp);
+    let written = std::fs::write(&tmp, &new).and_then(|_| std::fs::rename(&tmp, path));
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Could not update {}: {e}", path.display())
+    })
+}
+
+/// Makes the ticked types open in this player. The shared defaults file is
+/// written when it differs (pkexec asks for the password), and then the
+/// person's own mimeapps files are updated without asking.
+pub fn apply(chosen: &[String]) -> Result<(), String> {
+    let wanted: BTreeSet<String> = chosen.iter().filter(|t| is_media(t)).cloned().collect();
+    let current = std::fs::read_to_string(SYSTEM_FILE).map(|t| associations(&t)).unwrap_or_default();
+    if current != wanted {
+        write_system(&file_text(chosen))?;
+    }
+    for path in user_files() {
+        write_user_file(&path, &wanted)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -264,5 +369,34 @@ mod tests {
         assert!(DEFAULT_TYPES.iter().all(|t| is_media(t)));
         let text = file_text(&DEFAULT_TYPES.iter().map(|t| (*t).to_string()).collect::<Vec<_>>());
         assert_eq!(text.matches("=dev.lapinux.MediaPlayer.desktop").count(), DEFAULT_TYPES.len());
+    }
+
+    #[test]
+    fn user_defaults_point_the_ticked_types_at_the_player() {
+        let chosen: BTreeSet<String> = ["audio/mpeg", "video/mp4"].iter().map(|s| s.to_string()).collect();
+        let before = "[Default Applications]\naudio/mpeg=mpv.desktop\nvideo/x-matroska=mpv.desktop\n\n[Added Associations]\nvideo/mp4=io.mpv.Mpv.desktop\n";
+        let after = with_user_defaults(before, &chosen);
+        let defaults = after.split("[Added Associations]").next().unwrap();
+        assert!(defaults.contains("audio/mpeg=dev.lapinux.MediaPlayer.desktop\n"));
+        assert!(defaults.contains("video/mp4=dev.lapinux.MediaPlayer.desktop\n"));
+        // not ticked, so kept
+        assert!(defaults.contains("video/x-matroska=mpv.desktop\n"));
+        // other sections are kept as they were
+        assert!(after.ends_with("[Added Associations]\nvideo/mp4=io.mpv.Mpv.desktop\n"));
+    }
+
+    #[test]
+    fn user_defaults_creates_the_section_when_missing() {
+        let chosen: BTreeSet<String> = ["audio/flac"].iter().map(|s| s.to_string()).collect();
+        let after = with_user_defaults("[Added Associations]\nx/y=a.desktop\n", &chosen);
+        assert!(after.ends_with("[Default Applications]\naudio/flac=dev.lapinux.MediaPlayer.desktop\n"));
+        assert_eq!(with_user_defaults("", &chosen), "[Default Applications]\naudio/flac=dev.lapinux.MediaPlayer.desktop\n");
+    }
+
+    #[test]
+    fn writing_the_same_defaults_twice_changes_nothing() {
+        let chosen: BTreeSet<String> = ["audio/mpeg", "video/mp4"].iter().map(|s| s.to_string()).collect();
+        let once = with_user_defaults("[Default Applications]\nvideo/mp4=mpv.desktop\n", &chosen);
+        assert_eq!(with_user_defaults(&once, &chosen), once);
     }
 }

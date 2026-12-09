@@ -39,7 +39,7 @@ You'll need Arch Linux (or an Arch-based system), Rust, and a little patience: t
 
 These come from real bugs. Please read [CLAUDE.md](CLAUDE.md) in full before changing anything in the areas below. It is written for both people and AI assistants.
 
-- **The player writes only its own folders.** Its settings live in `~/.config/dev.lapinux.MediaPlayer`. It must not change shared COSMIC or GTK settings, `mimeapps.list`, or the user's own mpv configuration.
+- **The player writes only its own folders.** Its settings live in `~/.config/dev.lapinux.MediaPlayer`. It must not change shared COSMIC or GTK settings, or the user's own mpv configuration. The one exception is File types: Apply sets the ticked audio and video types in the user's `mimeapps.list` (and COSMIC's desktop-specific file when present), at the user's explicit request.
 - **No network access you were not asked for.** Only playing a station, opening a web address, searching or updating the station directory, and adding or saving a station logo may reach the network. See [the privacy rule](docs/TECHNICAL.md#privacy-rule).
 - **Keep the player working without a crash.** Errors from files, D-Bus and the mpv engine must be shown to the user, not turned into a panic.
 
