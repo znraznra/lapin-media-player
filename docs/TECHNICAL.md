@@ -39,6 +39,6 @@ Everything is kept in `~/.config/dev.lapinux.MediaPlayer`.
 
 ## Build notes
 
-- `mpv` provides `libmpv.so` on Arch. It is needed to build and to run the package.
+- The package builds libmpv from mpv 0.42.0 source as a library only (no mpv program, no desktop entry) and installs it in `/usr/lib/lapin-media-player/lib`. The system's `mpv` package is not needed, and it is not required to be absent.
 - `curl` is a package dependency (radio directory and logos).
 - `ffprobe` and `ffmpeg` are used for tags and covers.

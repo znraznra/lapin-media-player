@@ -6,7 +6,7 @@
 
 Music, radio and the video fallback play through libmpv inside the player, on a thread of their own (`lapin-audio`). No separate `mpv` program runs, so none appears in the system's process list, and no leftover `mpv` survives when the player is force-quit. Reasons:
 
-- libmpv is linked into the player at build time, and is needed to build and to run it.
+- libmpv is linked into the player at build time, and is needed to build and to run it. The package builds it from mpv 0.42.0 source as a library only, so no mpv program or desktop entry is installed; it lives in `/usr/lib/lapin-media-player/lib`.
 - A codec crash inside libmpv now closes the whole window, not only playback. This is the accepted trade-off for running a single player process.
 - libmpv runs with `config-dir=~/.config/dev.lapinux.MediaPlayer/mpv`, so the user's own mpv settings are never read or changed. `~/.config/mpv/mpv.conf` is read only when you press "Copy my mpv settings" (see Settings).
 
@@ -15,7 +15,7 @@ When libmpv cannot start video in the window, video falls back to a separate lib
 
 ## Video in the window
 
-- Video in the window runs through libmpv (`libmpv2-sys`, raw bindings, linked at build time). The queue and MPRIS belong to the app and send their commands to whichever engine is playing. The same libmpv plays music, radio and the video fallback (see Engine above). The output device choice applies to both. `mpv` provides `libmpv.so` on Arch and is needed both to build the package and to run it.
+- Video in the window runs through libmpv (`libmpv2-sys`, raw bindings, linked at build time). The queue and MPRIS belong to the app and send their commands to whichever engine is playing. The same libmpv plays music, radio and the video fallback (see Engine above). The output device choice applies to both. The package's own libmpv (see above) is needed both to build the package and to run it.
 - Two threads each own a libmpv handle: `lapin-video` (video, which also owns the render context) and `lapin-audio` (music and radio, with no picture). Both report through the same `engine::Event` type, so the rest of the player does not care which engine plays. In the usual (software) route, frames are drawn into an RGBA buffer at the size of the picture area (at most 1920x1080) and shown as an image. Each frame is copied to the graphics card (`iced::runtime::image::allocate`) before it replaces the one on screen. A frame larger than 2 MiB, such as a full-screen one, is copied on another thread, and showing it before that finishes would draw nothing for one redraw: a black flash. At most two frames wait for the window, counting the time spent on the copy, and a newer frame replaces an older one that was not shown. A second, optional route is described under "Drawing on the graphics card" below.
 - `config=no` and an own config folder: the engine never reads or changes `~/.config/mpv`. The engine touches the network only to play a station or a web address.
 - **Hardware decoding** is a Settings switch, on by default: "Use the graphics card to play video". On means `hwdec=auto-safe`. Because the software render path cannot take pictures that stay on the card, there the methods that only work zero-copy (vaapi, nvdec, cuda, drm and similar) are changed to their `-copy` form, and if nothing worked `auto-copy-safe` is tried once. When mpv draws on the graphics card (below) those methods are used as they are. Off means software decoding. Changing the switch restarts the video engine and stops a playing video.
