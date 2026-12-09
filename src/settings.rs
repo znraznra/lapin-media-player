@@ -154,6 +154,8 @@ pub struct Settings {
     pub advanced: Vec<String>,
     /// Song list column widths in pixels: Album, then Time. Title takes the rest.
     pub song_columns: [u16; 2],
+    /// Width of the queue beside the page, in pixels.
+    pub queue_width: u16,
 }
 
 impl Default for Settings {
@@ -192,6 +194,7 @@ impl Default for Settings {
             wheel: WHEELS[0].to_string(),
             advanced: Vec::new(),
             song_columns: crate::pages::SONG_COLUMNS,
+            queue_width: crate::QUEUE_WIDTH,
         }
     }
 }

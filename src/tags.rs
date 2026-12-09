@@ -304,6 +304,14 @@ fn probe_many(todo: &[(PathBuf, (u64, u64))]) -> Vec<(PathBuf, (u64, u64), Tags)
     results.into_inner().unwrap_or_default()
 }
 
+/// Reads the tags and length of files that are not in the library, such as
+/// ones opened from the file manager, a few at a time. Nothing is cached; a file
+/// that took too long is left out.
+pub fn read_many(paths: Vec<PathBuf>) -> Vec<(PathBuf, Tags)> {
+    let todo: Vec<(PathBuf, (u64, u64))> = paths.into_iter().map(|p| (p, (0, 0))).collect();
+    probe_many(&todo).into_iter().map(|(path, _, tags)| (path, tags)).collect()
+}
+
 /// The folder image next to a song, when there is one.
 pub fn folder_image(dir: &Path) -> Option<PathBuf> {
     let names: Vec<(String, PathBuf)> = std::fs::read_dir(dir)

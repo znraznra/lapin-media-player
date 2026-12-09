@@ -152,7 +152,7 @@ fn tile<'a>(seed: &str, side: f32, icon_name: &'static str, icon_size: u16) -> E
 }
 
 /// Cut a card's line short with "…" instead of wrapping it.
-const ONE_LINE: cosmic::iced::core::text::Ellipsize = cosmic::iced::core::text::Ellipsize::End(cosmic::iced::core::text::EllipsizeHeightLimit::Lines(1));
+pub(crate) const ONE_LINE: cosmic::iced::core::text::Ellipsize = cosmic::iced::core::text::Ellipsize::End(cosmic::iced::core::text::EllipsizeHeightLimit::Lines(1));
 
 /// A cover with two lines of text under it.
 fn card<'a>(cover: Option<widget::image::Handle>, glyph: Option<&'static str>, title: String, sub: String, open: Message) -> Element<'a, Message> {

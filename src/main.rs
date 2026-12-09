@@ -132,6 +132,19 @@ const FULL_SIZE: Size = Size::new(1100.0, 720.0);
 /// The smallest the full player's window can be made.
 const FULL_LEAST: Size = Size::new(720.0, 420.0);
 
+/// The queue beside the page: how wide it starts, and the narrowest and widest
+/// it can be dragged. It never takes more than half the window.
+pub(crate) const QUEUE_WIDTH: u16 = 260;
+const QUEUE_LEAST: f32 = 200.0;
+const QUEUE_MOST: f32 = 640.0;
+/// The grab strip on the queue's left edge.
+const QUEUE_EDGE: f32 = 8.0;
+/// The output device list under the headphones button, and how far its right
+/// edge sits from the window's: the bar's padding, the queue button and the
+/// gap between them.
+const DRAWER_WIDTH: f32 = 300.0;
+const DRAWER_RIGHT: f32 = 12.0 + 30.0 + 4.0;
+
 /// Below this window width the transport bar folds its volume slider into a
 /// speaker button, as the prototype does at 900 px.
 const NARROW_WIDTH: f32 = 900.0;
@@ -436,6 +449,12 @@ enum Message {
     ColumnMove(f32),
     /// The column edge was let go.
     ColumnDrop,
+    /// The queue's left edge was taken hold of.
+    QueueGrab,
+    /// Tags and lengths read for files in the queue: path and what was found.
+    QueueRead(Vec<(String, tags::Tags)>),
+    /// A press outside the output device list.
+    CloseDevices,
     /// The pointer moved over the picture.
     Pointer(Point),
     /// A menu entry was chosen: the menu closes, then the message is handled.
@@ -493,6 +512,12 @@ struct App {
     /// The song list column edge being dragged, the pointer x where the drag
     /// began (known from the first move) and the widths at that point.
     col_drag: Option<(usize, Option<f32>, [u16; 2])>,
+    /// The queue's edge being dragged: the pointer x where the drag began and
+    /// the width then.
+    queue_drag: Option<(Option<f32>, u16)>,
+    /// What the queue shows for each file, by path: title, artist and length in
+    /// seconds. Taken from the library, or read once from a file outside it.
+    queue_info: std::collections::HashMap<String, (String, String, u32)>,
     /// The volume slider of a narrow window is open.
     vol_open: bool,
     /// Properties or the tag editor, under the transport bar.
@@ -796,6 +821,8 @@ impl App {
         }
         self.catalog = catalog;
         self.tracks = tracks;
+        // the queue looks its files up again in the new library
+        self.queue_info.clear();
     }
 
     /// The music process has neither started nor failed yet.
@@ -1875,16 +1902,21 @@ impl App {
         scrollable(col).height(Length::Fill).into()
     }
 
-    fn device_panel(&self) -> Element<'_, Message> {
-        let mut col = column::with_capacity(self.devices.len() + 2).spacing(2).push(text::heading("Output device"));
+    /// The sound outputs, in a list that drops down under the headphones
+    /// button. It scrolls when the window is too short to show them all.
+    fn device_drawer(&self) -> Element<'_, Message> {
+        let mut col = column::with_capacity(self.devices.len() + 1).spacing(2);
         if self.devices.is_empty() {
-            col = col.push(text::caption("No sound outputs found"));
+            col = col.push(container(text::caption("No sound outputs found")).padding([6, 12]));
         }
         for (name, desc) in &self.devices {
             let current = *name == self.device;
-            col = col.push(button::custom(text::body(desc.clone())).width(Length::Fill).padding([6, 12]).class(palette::nav(current)).on_press(Message::SetDevice(name.clone())));
+            col = col.push(button::custom(text::body(desc.clone()).ellipsize(pages::ONE_LINE)).width(Length::Fill).padding([6, 12]).class(palette::nav(current)).on_press(Message::SetDevice(name.clone())));
         }
-        container(lapin_ux_ui::a11y::group("Output device", scrollable(col))).width(Length::Fixed(260.0)).height(Length::Fill).padding(8).into()
+        let panel = container(scrollable(col)).padding(6).width(Length::Fixed(DRAWER_WIDTH)).class(palette::menu(8.0));
+        // a press between the outputs stays in the list
+        let panel = widget::mouse_area(panel).on_press(Message::Activity);
+        lapin_ux_ui::a11y::group("Output device", panel)
     }
 
     /// The picture, with the control bar laid over it. The bar is drawn over the
@@ -2097,9 +2129,75 @@ impl App {
         }
         let queue = std::sync::Arc::new(self.queue.clone());
         for (i, it) in self.queue.iter().enumerate() {
-            col = col.push(button::custom(text::body(it.title.clone())).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), false)).on_press(Message::PlayList(queue.clone(), i)));
+            let (label, seconds) = self.queue_label(it);
+            let mut line = row::with_capacity(2).spacing(8).align_y(Alignment::Center).push(text::body(label).width(Length::Fill).ellipsize(pages::ONE_LINE));
+            if seconds > 0.0 {
+                line = line.push(palette::caption(fmt_time(seconds)));
+            }
+            col = col.push(button::custom(line).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), false)).on_press(Message::PlayList(queue.clone(), i)));
         }
-        container(scrollable(col)).width(Length::Fixed(260.0)).height(Length::Fill).padding(8).into()
+        // the line between the page and the queue, with room around it to take hold of
+        let edge = container(palette::vline()).width(Length::Fixed(QUEUE_EDGE)).height(Length::Fill);
+        let edge = lapin_ux_ui::a11y::hidden(widget::mouse_area(edge).interaction(cosmic::iced::mouse::Interaction::ResizingHorizontally).on_press(Message::QueueGrab));
+        let list = container(scrollable(col)).width(Length::Fill).height(Length::Fill).padding([8.0, 8.0, 8.0, 0.0]);
+        row::with_capacity(2).push(edge).push(list).width(Length::Fixed(self.queue_width())).height(Length::Fill).into()
+    }
+
+    /// How wide the queue is, kept within its limits for this window.
+    fn queue_width(&self) -> f32 {
+        f32::from(self.settings.queue_width).clamp(QUEUE_LEAST, self.queue_most())
+    }
+
+    fn queue_most(&self) -> f32 {
+        QUEUE_MOST.min(self.window_width * 0.5).max(QUEUE_LEAST)
+    }
+
+    /// A queue entry's line: "title - artist" when the artist is known, else the
+    /// title, and else the file name; and its length in seconds (0: unknown).
+    fn queue_label(&self, it: &Item) -> (String, f64) {
+        let info = self.queue_info.get(&it.target);
+        let pick = |found: Option<&str>, own: &str| found.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(own.trim()).to_string();
+        let mut title = pick(info.map(|i| i.0.as_str()), &it.title);
+        if title.is_empty() {
+            title = Path::new(&it.target).file_name().map_or_else(|| it.target.clone(), |n| n.to_string_lossy().into_owned());
+        }
+        let artist = pick(info.map(|i| i.1.as_str()), &it.artist);
+        let label = if artist.is_empty() { title } else { format!("{title} - {artist}") };
+        let mut seconds = info.map_or(0.0, |i| f64::from(i.2));
+        // the one playing knows its length from the engine
+        if seconds <= 0.0 && !it.stream && self.playing.as_ref().is_some_and(|p| p.target == it.target) {
+            seconds = self.now.dur.max(0.0);
+        }
+        (label, seconds)
+    }
+
+    /// Looks up the queue's new files: in the library when they are in it,
+    /// otherwise from the files themselves in the background. Streams have no
+    /// length to show and keep the name they came with.
+    fn read_queue_info(&mut self) -> Option<Task<Message>> {
+        let new: Vec<String> = self.queue.iter().filter(|it| !it.stream && !self.queue_info.contains_key(&it.target)).map(|it| it.target.clone()).collect();
+        if new.is_empty() {
+            return None;
+        }
+        let library: std::collections::HashMap<&Path, &Track> = self.tracks.iter().map(|t| (t.path.as_path(), t)).collect();
+        let mut todo = Vec::new();
+        for path in new {
+            if self.queue_info.contains_key(&path) {
+                continue;
+            }
+            let info = library.get(Path::new(&path)).map_or_else(Default::default, |t| (t.title.clone(), t.artist.clone(), t.meta.duration));
+            if info.2 == 0 {
+                todo.push(PathBuf::from(&path));
+            }
+            self.queue_info.insert(path, info);
+        }
+        if todo.is_empty() {
+            return None;
+        }
+        Some(Task::future(async move {
+            let found = tokio::task::spawn_blocking(move || tags::read_many(todo)).await.unwrap_or_default();
+            cosmic::Action::App(Message::QueueRead(found.into_iter().map(|(p, t)| (p.to_string_lossy().into_owned(), t)).collect()))
+        }))
     }
 }
 
@@ -2217,7 +2315,7 @@ impl App {
             Message::ToggleFullscreen => return self.set_fullscreen(!self.fullscreen),
             Message::LeaveFullscreen => {
                 // Escape closes an open menu before it leaves full screen
-                if !self.cancel_capture() && !self.close_menu_step() && !std::mem::take(&mut self.about) && self.panel.take().is_none() {
+                if !self.cancel_capture() && !self.close_menu_step() && !std::mem::take(&mut self.show_devices) && !std::mem::take(&mut self.about) && self.panel.take().is_none() {
                     return self.set_fullscreen(false);
                 }
             }
@@ -2464,12 +2562,37 @@ impl App {
                     let from = *start.get_or_insert(x);
                     self.settings.song_columns = pages::drag_columns(*edge, *widths, x - from);
                 }
+                let most = self.queue_most();
+                if let Some((start, width)) = &mut self.queue_drag {
+                    let from = *start.get_or_insert(x);
+                    // the edge is on the queue's left, so moving it left widens the queue
+                    self.settings.queue_width = (f32::from(*width) - (x - from)).clamp(QUEUE_LEAST, most).round() as u16;
+                }
             }
             Message::ColumnDrop => {
-                if self.col_drag.take().is_some() {
+                if self.col_drag.take().is_some() | self.queue_drag.take().is_some() {
                     self.save_settings();
                 }
             }
+            Message::QueueGrab => self.queue_drag = Some((None, self.queue_width().round() as u16)),
+            Message::QueueRead(found) => {
+                for (path, tags) in found {
+                    let Some((title, artist, seconds)) = self.queue_info.get_mut(&path) else { continue };
+                    // what the library already knows stays; the file only fills gaps
+                    if self.settings.use_tags {
+                        if title.is_empty() {
+                            *title = tags.title.trim().to_string();
+                        }
+                        if artist.is_empty() {
+                            *artist = tags.artist.trim().to_string();
+                        }
+                    }
+                    if *seconds == 0 {
+                        *seconds = tags.duration;
+                    }
+                }
+            }
+            Message::CloseDevices => self.show_devices = false,
             Message::Scanned(id, t, skipped) => {
                 if id != self.scan_id {
                     return Task::none();
@@ -2515,7 +2638,11 @@ impl App {
             Message::Toggle(sw) => {
                 match sw {
                     Switch::GpuVideo | Switch::DirectVideo | Switch::Deinterlace => {}
-                    Switch::UseTags => self.settings.use_tags = !self.settings.use_tags,
+                    Switch::UseTags => {
+                        self.settings.use_tags = !self.settings.use_tags;
+                        // the queue's names are read again the new way
+                        self.queue_info.clear();
+                    }
                     Switch::ShowCovers => self.settings.show_covers = !self.settings.show_covers,
                 }
                 self.save_settings();
@@ -2580,6 +2707,7 @@ impl App {
                     self.notice = Some(format!("Could not remember the output device ({e})."));
                 }
                 self.device = name;
+                self.show_devices = false;
             }
             Message::ToggleFavourite(path) => self.toggle_favourite(path),
         }
@@ -2640,6 +2768,8 @@ impl cosmic::Application for App {
             show_queue: false,
             window_width: 1100.0,
             col_drag: None,
+            queue_drag: None,
+            queue_info: std::collections::HashMap::new(),
             vol_open: false,
             hide_video_queue: false,
             scan_wanted: false,
@@ -2773,15 +2903,15 @@ impl cosmic::Application for App {
             cosmic::iced::window::resize_events().map(|(_, size)| Message::WindowResized(size)),
         ];
         // Escape also closes menus and panels when no video is shown
-        if (self.menu.is_some() || self.panel.is_some() || self.prefs.capturing.is_some() || self.about) && !self.video_on {
+        if (self.menu.is_some() || self.panel.is_some() || self.prefs.capturing.is_some() || self.about || self.show_devices) && !self.video_on {
             subs.push(cosmic::iced::event::listen_with(key_message));
         }
         if self.video_on {
             subs.push(cosmic::iced::event::listen_with(key_message));
             subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(500)).map(|_| Message::Tick));
         }
-        // a song list column edge follows the pointer until it is let go
-        if self.col_drag.is_some() {
+        // a song list column edge or the queue's edge follows the pointer until it is let go
+        if self.col_drag.is_some() || self.queue_drag.is_some() {
             subs.push(cosmic::iced::event::listen_with(column_drag_message));
         }
         // the Now Playing lines only tick while one of them is wider than the bar
@@ -2808,6 +2938,10 @@ impl cosmic::Application for App {
         // a dropped station is tried again after a pause
         if let Some(wait) = self.reconnect_timer() {
             task = Task::batch([task, wait]);
+        }
+        // new entries in the queue get their names and lengths
+        if let Some(read) = self.read_queue_info() {
+            task = Task::batch([task, read]);
         }
         // the mini player has no menus, and the right-click menu goes with the picture
         let picture = self.video_on && (self.fullscreen || (self.pages.is_empty() && self.section == Section::Videos));
@@ -2882,12 +3016,10 @@ impl App {
         }
         main = main.push(container(body).width(Length::Fill).height(Length::Fill));
         if self.show_queue {
-            main = main.push(palette::vline()).push(container(self.queue_panel()).height(Length::Fill).class(palette::panel()));
+            // the queue draws its own edge, which is also where it is resized
+            main = main.push(container(self.queue_panel()).height(Length::Fill).class(palette::panel()));
         }
-        if self.show_devices {
-            main = main.push(palette::vline()).push(container(self.device_panel()).height(Length::Fill).class(palette::panel()));
-        }
-        let mut page = column::with_capacity(8).push(self.transport());
+        let mut page = column::with_capacity(7);
         if let Some((kind, value)) = &self.ask {
             let ask = row::with_capacity(3)
                 .spacing(8)
@@ -2915,6 +3047,16 @@ impl App {
         }
         page = page.push(container(main).height(Length::Fill));
         page = page.push(palette::line()).push(status_bar(self));
+        // the output device list opens over the page, under its button. Always
+        // a stack, so opening it does not reset the page under it.
+        let mut under_bar = cosmic::iced::widget::stack![page].width(Length::Fill).height(Length::Fill);
+        if self.show_devices {
+            let backdrop = widget::mouse_area(widget::Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::CloseDevices).on_right_press(Message::CloseDevices);
+            // the list keeps a gap from the window's bottom and scrolls within what is left
+            let placed = container(self.device_drawer()).padding([4.0, DRAWER_RIGHT, 8.0, 0.0]).align_x(Alignment::End).width(Length::Fill).height(Length::Fill);
+            under_bar = under_bar.push(backdrop).push(placed);
+        }
+        let page = column::with_capacity(2).push(self.transport()).push(under_bar);
         // an open menu is drawn over everything under the bar
         let below = self.with_bar_menu(page.into());
         let page = column::with_capacity(3).push(titlebar(false)).push(self.menu_bar()).push(below);
