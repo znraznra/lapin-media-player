@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 //! The library: files found in Music and Videos, radio stations, playlists.
 //! All plain data and plain files, so it is tested without a window.
 //! Everything Lapin Media Player stores lives in `dev.lapinux.MediaPlayer`.

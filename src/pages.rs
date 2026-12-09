@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 //! The music pages: Listen Now, the Browse lists, the library, albums, artists
 //! and playlists.
 

@@ -61,4 +61,4 @@ The title bar label, slider widgets and the crash log come from the `lapin-ux-ui
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The program also includes the GPL-3.0-only Lapin UX crates, so the GPL-3.0 terms apply to what is built with them. Third-party parts and trademarks are listed in [CREDITS.md](CREDITS.md).
+Copyright © 2026 Znra. Released under the GNU General Public License, version 3 only (GPL-3.0-only), see [LICENSE](LICENSE). The Lapin UX crates it builds on are under the same licence. Third-party parts and trademarks are listed in [CREDITS.md](CREDITS.md).

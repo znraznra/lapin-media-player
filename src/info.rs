@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 //! Properties of a file, the statistics overlay, and editing the tags and the
 //! cover picture. Files are read with ffprobe. Tags are written with ffmpeg into
 //! a copy that is checked before it takes the file's place.

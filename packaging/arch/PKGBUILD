@@ -12,7 +12,7 @@ pkgrel=1
 pkgdesc="Lapin Media Player: a music library, radio and video player that works offline"
 arch=('x86_64' 'aarch64')
 url="https://github.com/znraznra/lapin-media-player"
-license=('MIT')
+license=('GPL-3.0-only')
 depends=(
     # Music runs mpv, video links its library
     'mpv' 'libmpv.so'
