@@ -4,7 +4,7 @@
 //! by its `autosize` container) resizes the window, updates iced's size and
 //! fixes the window's minimum and maximum to the new size, all together. It is
 //! only reachable from a widget. This widget takes no space, asks for `target`
-//! once and then sends `done`.
+//! once and then sends `done` with the size it asked for.
 //!
 //! When the desktop flags a floating window as tiled (COSMIC does when it
 //! clips the corners of floating windows), the toolkit drops the resize. Then
@@ -20,12 +20,13 @@ use cosmic::iced::core::{Clipboard, Element, Length, Rectangle, Shell, Size, mou
 
 pub struct Sizer<Message> {
     target: Option<Size>,
-    done: Message,
+    done: fn(Size) -> Message,
 }
 
-/// Asks for `target` as the window's logical size, then publishes `done`.
+/// Asks for `target` as the window's logical size, then publishes `done` with
+/// it, so a newer target set meanwhile is not taken as answered.
 /// `None` does nothing.
-pub fn sizer<Message>(target: Option<Size>, done: Message) -> Sizer<Message> {
+pub fn sizer<Message>(target: Option<Size>, done: fn(Size) -> Message) -> Sizer<Message> {
     Sizer { target, done }
 }
 
@@ -68,7 +69,7 @@ impl<Message: Clone, Theme, Renderer: renderer::Renderer> Widget<Message, Theme,
         if matches!(event, Event::PlatformSpecific(event::PlatformSpecific::Wayland(event::wayland::Event::RequestResize))) {
             clipboard.request_logical_window_size(size.width, size.height);
             self.target = None;
-            shell.publish(self.done.clone());
+            shell.publish((self.done)(size));
         }
     }
 }

@@ -421,8 +421,8 @@ enum Message {
     AreaSize(Size),
     /// The window was resized. Narrow windows fold the volume slider away.
     WindowResized(Size),
-    /// `sizer` asked for the size `ToggleMini` wants.
-    WindowSized,
+    /// `sizer` asked for this size, the one `ToggleMini` wanted.
+    WindowSized(Size),
     /// Wakes the window so `sizer` sees the next update.
     Nudge,
     /// Gives up waiting for the window to reach the size of switch number `n`.
@@ -2412,13 +2412,19 @@ impl App {
                     return self.release_limits();
                 }
             }
-            Message::WindowSized => {
+            Message::WindowSized(asked) => {
                 // libcosmic fixed the minimum and maximum to the size it asked
                 // for. They stay until the window gets there: a desktop that
                 // flags floating windows as tiled ignores the app's own resize
                 // and only moves the window into its limits. Wait a short while
                 // at most, so the window can still be resized by hand.
-                self.held_size = self.pending_size.take();
+                // A switch made before the sizer saw this request has already
+                // set a newer target; keep it for the next view to ask for.
+                if self.pending_size != Some(asked) {
+                    return Task::none();
+                }
+                self.pending_size = None;
+                self.held_size = Some(asked);
                 let n = self.size_switch;
                 return Task::future(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
