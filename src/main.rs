@@ -43,6 +43,29 @@ use menus::{Menu, MenuId};
 use library::{Kind, Station, Track};
 
 const APP_ID: &str = "dev.lapinux.MediaPlayer";
+/// The action a second launch sends to the running copy, with the files it names.
+const OPEN_ACTION: &str = "open";
+
+/// What a launch brings: the files named on the command line, and the action a
+/// running copy is asked for (none just brings its window forward).
+struct Launch {
+    files: Vec<String>,
+    action: Option<String>,
+}
+
+impl cosmic::app::CosmicFlags for Launch {
+    type SubCommand = String;
+    type Args = Vec<String>;
+
+    fn action(&self) -> Option<&String> {
+        self.action.as_ref()
+    }
+
+    fn args(&self) -> Vec<&str> {
+        self.files.iter().map(String::as_str).collect()
+    }
+}
+
 const STALE_SUBTITLE: &str = "Another file started playing, so that subtitle file was not added.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -318,6 +341,35 @@ fn open_target(arg: &str) -> String {
         }
         None => arg.to_string(),
     }
+}
+
+/// The items for addresses and paths handed to the player: a folder gives every
+/// song in it, and anything that is neither music, video nor a station is left out.
+fn items_for_targets(targets: Vec<String>) -> Vec<Item> {
+    let mut items = Vec::new();
+    for target in targets {
+        if library::valid_stream_url(&target) {
+            items.push(Item::new(target.clone(), String::new(), target, Kind::Audio));
+            continue;
+        }
+        let path = PathBuf::from(&target);
+        if path.is_dir() {
+            items.extend(library::scan(&path).iter().map(Item::from));
+        } else if let Some(kind) = library::kind_of(&path).filter(|_| path.is_file()) {
+            let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            items.push(Item::new(title, String::new(), target, kind));
+        }
+    }
+    items
+}
+
+/// The launch arguments as the running copy should see them. A path is made
+/// absolute here, since the running copy has its own working folder.
+fn launch_path(target: String) -> String {
+    if library::valid_stream_url(&target) || !Path::new(&target).is_relative() {
+        return target;
+    }
+    std::path::absolute(&target).map(|p| p.to_string_lossy().into_owned()).unwrap_or(target)
 }
 
 /// The addresses in a `text/uri-list` drop, as `open_target` would take them:
@@ -2223,20 +2275,7 @@ impl App {
     /// Plays what was dropped on the window, or adds it to the queue when it
     /// landed on the queue.
     fn dropped(&mut self, x: f32, data: &[u8]) {
-        let mut items = Vec::new();
-        for target in dropped_targets(data) {
-            if library::valid_stream_url(&target) {
-                items.push(Item::new(target.clone(), String::new(), target, Kind::Audio));
-                continue;
-            }
-            let path = PathBuf::from(&target);
-            if path.is_dir() {
-                items.extend(library::scan(&path).iter().map(Item::from));
-            } else if let Some(kind) = library::kind_of(&path).filter(|_| path.is_file()) {
-                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                items.push(Item::new(title, String::new(), target, kind));
-            }
-        }
+        let items = items_for_targets(dropped_targets(data));
         if items.is_empty() {
             self.notice = Some("Nothing that was dropped can be played.".into());
         } else if self.queue_on_screen() && x >= self.window_width - self.queue_width() {
@@ -2852,9 +2891,26 @@ impl App {
 
 impl cosmic::Application for App {
     type Executor = cosmic::executor::Default;
-    type Flags = Vec<String>;
+    type Flags = Launch;
     type Message = Message;
     const APP_ID: &'static str = APP_ID;
+
+    fn dbus_activation(&mut self, msg: cosmic::dbus_activation::Message) -> Task<Message> {
+        // The window is brought forward by libcosmic; files from a second
+        // launch are played here, as if they had been dropped on the window.
+        if let cosmic::dbus_activation::Details::ActivateAction { action, args } = msg.msg
+            && action == OPEN_ACTION
+        {
+            let items = items_for_targets(args.iter().map(|a| open_target(a)).collect());
+            if items.is_empty() {
+                self.notice = Some("Nothing that was opened can be played.".into());
+            } else {
+                self.station = None;
+                self.play_list(items, 0);
+            }
+        }
+        Task::none()
+    }
 
     fn core(&self) -> &Core {
         &self.core
@@ -2864,7 +2920,8 @@ impl cosmic::Application for App {
         &mut self.core
     }
 
-    fn init(core: Core, start: Vec<String>) -> (Self, Task<Message>) {
+    fn init(core: Core, launch: Launch) -> (Self, Task<Message>) {
+        let start = launch.files;
         let mut app = App {
             core,
             engine: None,
@@ -3351,10 +3408,13 @@ fn main() -> cosmic::iced::Result {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .log_internal_errors(false)
         .init();
-    let start: Vec<String> = std::env::args().skip(1).map(|a| open_target(&a)).collect();
-    cosmic::app::run::<App>(
+    let files: Vec<String> = std::env::args().skip(1).map(|a| launch_path(open_target(&a))).collect();
+    // A launch with files is forwarded to the running copy, which plays them;
+    // a launch without any just brings that copy's window forward.
+    let launch = Launch { action: (!files.is_empty()).then(|| OPEN_ACTION.to_string()), files };
+    cosmic::app::run_single_instance::<App>(
         Settings::default().size(FULL_SIZE).size_limits(cosmic::iced::Limits::NONE.min_width(FULL_LEAST.width).min_height(FULL_LEAST.height)),
-        start,
+        launch,
     )
 }
 
@@ -3414,7 +3474,7 @@ mod tests {
 
     #[test]
     fn a_video_still_reopens_after_the_queue_was_cleared() {
-        let (mut app, _) = <App as cosmic::Application>::init(Core::default(), Vec::new());
+        let (mut app, _) = <App as cosmic::Application>::init(Core::default(), crate::Launch { files: Vec::new(), action: None });
         let item = Item::new("clip".into(), String::new(), "/videos/clip.mkv".into(), Kind::Video);
         // playing in the window
         app.queue = vec![item.clone()];
@@ -3431,7 +3491,7 @@ mod tests {
     }
 
     fn app(start: Vec<String>) -> App {
-        <App as cosmic::Application>::init(Core::default(), start).0
+        <App as cosmic::Application>::init(Core::default(), Launch { files: start, action: None }).0
     }
 
     #[test]

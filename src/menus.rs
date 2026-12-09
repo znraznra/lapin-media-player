@@ -655,7 +655,7 @@ mod tests {
     use super::*;
 
     fn app() -> App {
-        <App as cosmic::Application>::init(Core::default(), Vec::new()).0
+        <App as cosmic::Application>::init(Core::default(), crate::Launch { files: Vec::new(), action: None }).0
     }
 
     #[test]
