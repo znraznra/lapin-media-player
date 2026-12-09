@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 //! The keys that work while a video is shown, and changing them.
 
 use std::collections::BTreeMap;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 //! File tags and cover art. Tags are read with `ffprobe` and covers made with
 //! `ffmpeg` (both come with mpv's own dependencies), only on this computer and
 //! only for files in the library. Results are cached in the player's folder, so

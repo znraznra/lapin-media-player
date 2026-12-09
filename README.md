@@ -1,26 +1,50 @@
-# Lapin Media Player
+<p align="center">
+  <img src="data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg" alt="Lapin Media Player icon: a play button on an indigo film strip" width="128" height="128">
+</p>
 
-A player for music and video that works offline, with internet radio when you ask for it. It is the media player of [Lapin UX](https://github.com/znraznra/lapin-ux), a desktop you already know how to use, and it lives in this repository so it can be updated on its own.
+<h1 align="center">Lapin Media Player</h1>
 
-[Documentation](docs/TECHNICAL.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Work log](docs/WORKLOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+<p align="center">
+  <b>Music and video that play offline, with internet radio when you ask for it.</b><br>
+  The media player of <a href="https://github.com/znraznra/lapin-ux">Lapin UX</a>, a desktop you already know how to use.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
+  <img alt="Status: preview" src="https://img.shields.io/badge/status-preview-orange">
+  <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e">
+  <img alt="Engine: mpv" src="https://img.shields.io/badge/engine-mpv-6a3d9a">
+  <img alt="Platform: Arch Linux" src="https://img.shields.io/badge/platform-Arch%20Linux-1793d1">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="docs/TECHNICAL.md">Documentation</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+Lapin Media Player keeps your music library, plays video inside its own window and tunes in to internet radio stations you choose. The mpv engine does the playing, and the player keeps its own mpv settings, so your own mpv setup stays as it is. It lives in its own repository so it can be updated apart from the rest of Lapin UX, and Lapin UX does not install it for you.
+
+> **Preview.** Everything listed below is built. Most of the work left is checking it on real hardware: the audio equaliser and gapless playback are built and wait for a test with a real display and speakers. See the [roadmap](docs/ROADMAP.md) and the [testing status](docs/technical/testing-status.md).
 
 ## Features
 
-- **Music library.** Listen Now, albums, artists, songs, genres, years, composers and folders, favourites, playlists and search.
-- **Video.** Plays inside the window, with chapters, audio and subtitle tracks, playback speed, A-B repeat, and picture adjustments.
+- **Music library.** Listen Now, albums, artists, songs, genres, years, composers and folders, plus favourites, playlists and search.
+- **Video.** Plays inside the window, with chapters, audio and subtitle tracks, playback speed, A-B repeat and picture adjustments.
 - **Radio.** Add your own stations, or find some in the [Radio Browser](https://www.radio-browser.info/) directory. No station list is built in.
-- **The usual controls.** A menu bar, media keys, a mini player, a choice of output device, `.m3u` and `.pls` playlists, and file details with tag and cover editing that never writes into the original file.
-- **Settings** for playback, audio, video, subtitles, the library, the network, keyboard and mouse, and advanced options. It follows the system's light or dark theme.
+- **The usual controls.** A menu bar, media keys, a mini player, a choice of output device, and `.m3u` and `.pls` playlists.
+- **File details.** Tags and cover art can be edited without the player ever writing into the original file.
+- **Settings** for playback, audio, video, subtitles, the library, the network, keyboard and mouse, and advanced options. The player follows the system's light or dark theme.
 
-Nothing leaves your computer until you ask for it: playing a station, opening a web address, searching or updating from the station directory, or adding or saving a station that has a logo.
+### Private by default
 
-The mpv engine does the playing. The player keeps its own mpv settings, so your own mpv setup is never changed.
+Nothing leaves your computer until you ask for it. The player goes online only when you play a station, open a web address, search or update from the station directory, or add or save a station that has a logo.
 
 ## Quick start
 
-Lapin UX builds from before the move to this repository include the player. Update Lapin UX first, since its new build leaves the player out, and then install this package. Prebuilt packages from Lapin's own package repository aren't published yet.
-
-To build the package yourself on Arch Linux:
+You need Arch Linux or an Arch-based distribution. Prebuilt packages aren't published yet, so build the package yourself:
 
 ```sh
 git clone https://github.com/znraznra/lapin-media-player.git
@@ -28,22 +52,43 @@ cd lapin-media-player/packaging/arch
 makepkg -si
 ```
 
-`makepkg -s` installs what the build and the player need. Remove it with `sudo pacman -R lapin-media-player`. Your settings stay in `~/.config/dev.lapinux.MediaPlayer`.
+`makepkg -s` installs what the build and the player need.
 
-For development:
+- **Coming from an older Lapin UX?** Builds of Lapin UX from before the player moved here include it. Update Lapin UX first, since its new build leaves the player out, and then install this package.
+- **Want it gone?** Run `sudo pacman -R lapin-media-player`. Your settings stay in `~/.config/dev.lapinux.MediaPlayer`.
+- **Something broke?** The [test checklist](TESTING.md) says what to check, then [open an issue](https://github.com/znraznra/lapin-media-player/issues/new/choose).
+
+## Keyboard shortcuts
+
+These keys work while a video is shown. Each one can be changed in Settings, on the Keyboard and mouse page. Escape always leaves full screen.
+
+| Key | What happens |
+|---|---|
+| Space | Play or pause |
+| Left / Right | Back or forward 10 seconds |
+| Up / Down | Volume up or down |
+| M | Mute |
+| F | Full screen |
+| N / P | Next / previous |
+| S | Take a screenshot |
+| [ / ] | Slower / faster |
+| Backspace | Normal speed |
+| V | Next subtitle track |
+
+## Building for development
 
 ```sh
 cargo build
 cargo test
 ```
 
-A plain `cargo build` uses the libraries as published. The package build also applies Lapin UX's patches (screen readers, text contrast, drag and drop) to a private cargo home, so test those through `makepkg`.
+A plain `cargo build` uses the libraries as published. The package build also applies Lapin UX's patches (screen readers, text contrast, drag and drop) inside a private cargo home, so test those through `makepkg`.
 
-The title bar label, slider widgets and the crash log come from the `lapin-ux-ui` and `lapin-ux-core` crates in Lapin UX. `Cargo.toml` pins both to one commit, and the patches are taken from that same commit, so move the two revisions together.
+The title bar label, the slider widgets and the crash log come from the `lapin-ux-ui` and `lapin-ux-core` crates in Lapin UX. `Cargo.toml` pins both to one commit and the patches come from that same commit, so the two revisions always move together.
 
 ## Documentation
 
-| Document | What it covers |
+| | |
 |---|---|
 | [Technical reference](docs/TECHNICAL.md) | How the player is built, with one file per area under [`docs/technical/`](docs/technical/) |
 | [Architecture](docs/ARCHITECTURE.md) | The two engines, the shared event type, and who owns playback state |
@@ -54,11 +99,12 @@ The title bar label, slider widgets and the crash log come from the `lapin-ux-ui
 
 ## Get involved
 
-- Report a bug or ask for a feature with the [issue templates](https://github.com/znraznra/lapin-media-player/issues/new/choose).
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-- Report a security problem privately, as described in [SECURITY.md](SECURITY.md).
-- Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+- **Help:** read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+- **Ask:** use the [issue templates](https://github.com/znraznra/lapin-media-player/issues/new/choose) for bugs and feature requests.
+- **Security:** please report problems privately, as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The program also includes the GPL-3.0-only Lapin UX crates, so the GPL-3.0 terms apply to what is built with them. Third-party parts and trademarks are listed in [CREDITS.md](CREDITS.md).
+Copyright © 2026 Znra. Lapin Media Player is released under GPL-3.0-only, the same licence as the Lapin UX crates it builds on. The full text is in [LICENSE](LICENSE). Third-party parts keep their own licences. [CREDITS.md](CREDITS.md) lists them, along with the trademark notices.
+
+Lapin Media Player is an independent project, not affiliated with or endorsed by Microsoft. It ships no Microsoft logos, artwork or proprietary fonts.

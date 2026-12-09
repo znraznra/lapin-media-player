@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 //! The music engine. Music, radio and the video fallback play through libmpv in
 //! this process (see `video::audio_subscription`), so no separate `mpv` program
 //! runs. libmpv reads `~/.config/dev.lapinux.MediaPlayer/mpv/` only, never the

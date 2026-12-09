@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 //! The menu bar and the video's right-click menu. libcosmic's menu widgets give
 //! screen readers nothing, so the menus are named buttons laid over the window.
 //! A submenu takes the place of its menu, with an item that leads back.
