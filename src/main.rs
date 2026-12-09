@@ -344,6 +344,9 @@ struct Now {
 enum Message {
     Engine(engine::Event),
     Video(video::Out),
+    /// A picture is on the graphics card and can be shown: its number, the picture, what keeps it there, and the
+    /// engine's ticket, held until then so the engine waits for slow uploads too.
+    FrameReady(u64, video::Picture, Option<cosmic::iced::runtime::image::Allocation>, std::sync::Arc<video::Ticket>),
     /// Properties, tags, cover art and statistics.
     Info(info::Msg),
     /// Mouse moved or a key was pressed over a playing video.
@@ -618,6 +621,12 @@ struct App {
     begun: bool,
     /// Newest picture from the video engine.
     frame: Option<video::Picture>,
+    /// Keeps the shown picture on the graphics card.
+    frame_held: Option<cosmic::iced::runtime::image::Allocation>,
+    /// Number given to the last picture sent for upload.
+    frame_sent: u64,
+    /// Number of the shown picture, or of the last one sent when the picture was cleared: older ones are dropped.
+    frame_shown: u64,
     /// The video engine draws on the graphics card (the experimental setting).
     direct: bool,
     /// Set while in full screen, read by the video engine's thread.
@@ -780,7 +789,7 @@ impl App {
             self.clear_media();
         }
         // the last picture is not this item's, even when the engine stays the same
-        self.frame = None;
+        self.clear_frame();
         self.playback += 1;
         self.radio.forget();
         self.index = at;
@@ -884,7 +893,7 @@ impl App {
         self.playing = None;
         self.now = Now::default();
         self.video_on = false;
-        self.frame = None;
+        self.clear_frame();
         self.clear_media();
         if self.waiting.take().is_some() {
             self.notice = None;
@@ -1172,7 +1181,7 @@ impl App {
     }
 
     /// Something from the video engine.
-    fn video_out(&mut self, out: video::Out) {
+    fn video_out(&mut self, out: video::Out) -> Task<Message> {
         use engine::Event as E;
         match out {
             video::Out::Event(E::Ready(eng)) => {
@@ -1205,13 +1214,41 @@ impl App {
                 }
             }
             video::Out::Direct(on) => self.direct = on,
-            video::Out::Frame(picture, _ticket) => {
+            video::Out::Frame(picture, ticket) => {
                 // until the new file starts, a picture on its way belongs to the one before
                 if self.video_on && !self.awaiting_start {
-                    self.frame = Some(picture);
+                    self.frame_sent += 1;
+                    let seq = self.frame_sent;
+                    match picture {
+                        // A big picture (a full-screen one) is copied to the graphics card on another thread, and a
+                        // redraw before that is done shows nothing: the black flash. The last picture stays until
+                        // this one is there.
+                        video::Picture::Image(handle) => {
+                            return cosmic::iced::runtime::image::allocate(handle.clone()).map(move |done| cosmic::Action::App(Message::FrameReady(seq, video::Picture::Image(handle.clone()), done.ok(), ticket.clone())));
+                        }
+                        picture => self.frame_ready(seq, picture, None),
+                    }
                 }
             }
         }
+        Task::none()
+    }
+
+    /// Shows a picture once it is on the graphics card, unless a newer one is already shown or it belongs to an
+    /// earlier file.
+    fn frame_ready(&mut self, seq: u64, picture: video::Picture, held: Option<cosmic::iced::runtime::image::Allocation>) {
+        if seq > self.frame_shown && self.video_on && !self.awaiting_start {
+            self.frame_shown = seq;
+            self.frame = Some(picture);
+            self.frame_held = held;
+        }
+    }
+
+    /// Forgets the shown picture and any still on their way to the graphics card.
+    fn clear_frame(&mut self) {
+        self.frame = None;
+        self.frame_held = None;
+        self.frame_shown = self.frame_sent;
     }
 
     /// The video engine could not start or stopped: videos open in mpv's own window.
@@ -2315,7 +2352,8 @@ impl App {
                     self.engine_event(e);
                 }
             }
-            Message::Video(out) => self.video_out(out),
+            Message::Video(out) => return self.video_out(out),
+            Message::FrameReady(seq, picture, held, _ticket) => self.frame_ready(seq, picture, held),
             Message::Activity => self.last_activity = std::time::Instant::now(),
             Message::Pref(msg) => return self.pref(msg),
             Message::Tick => {}
@@ -2861,6 +2899,9 @@ impl cosmic::Application for App {
             marquee_wait: [0; 2],
             begun: false,
             frame: None,
+            frame_held: None,
+            frame_sent: 0,
+            frame_shown: 0,
             direct: false,
             full_flag: Default::default(),
             video_size: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(video::pack_size(0, 0))),
@@ -3470,19 +3511,35 @@ mod tests {
         let (video, _commands) = engine::Engine::channel();
         app.video = Some(video);
         let pending = std::sync::Arc::default();
-        let frame = || video::Out::Frame(video::Picture::Image(cosmic::widget::image::Handle::from_rgba(1, 1, vec![0; 4])), video::Ticket::take(&pending));
+        let picture = || video::Picture::Image(cosmic::widget::image::Handle::from_rgba(1, 1, vec![0; 4]));
+        let frame = || video::Out::Frame(picture(), video::Ticket::take(&pending));
         let item = |n: &str| Item::new(n.into(), String::new(), format!("/videos/{n}.mkv"), Kind::Video);
         app.start_item(None, item("a"), false);
         app.engine_event(engine::Event::Started);
-        app.video_out(frame());
+        let _ = app.video_out(frame());
+        // shown only once it is on the graphics card
+        assert!(app.frame.is_none());
+        let first = app.frame_sent;
+        app.frame_ready(first, picture(), None);
         assert!(app.frame.is_some());
+        // one sent before the next file started, ready after it
+        let _ = app.video_out(frame());
+        let late = app.frame_sent;
         app.start_item(None, item("b"), false);
         assert!(app.video_on && app.frame.is_none());
         // one still on its way from the first video
-        app.video_out(frame());
-        assert!(app.frame.is_none());
+        let _ = app.video_out(frame());
+        assert_eq!(app.frame_sent, late);
         app.engine_event(engine::Event::Started);
-        app.video_out(frame());
+        app.frame_ready(late, picture(), None);
+        assert!(app.frame.is_none());
+        let _ = app.video_out(frame());
+        let (older, newer) = (app.frame_sent, app.frame_sent + 1);
+        let _ = app.video_out(frame());
+        // an upload that finishes after a newer one is not shown over it
+        app.frame_ready(newer, picture(), None);
+        app.frame_ready(older, picture(), None);
+        assert_eq!(app.frame_shown, newer);
         assert!(app.frame.is_some());
     }
 
@@ -3495,9 +3552,9 @@ mod tests {
             let ready = video::Out::Event(engine::Event::Ready(video));
             if failure_first {
                 app.engine_event(engine::Event::Failed("no mpv".into()));
-                app.video_out(ready);
+                let _ = app.video_out(ready);
             } else {
-                app.video_out(ready);
+                let _ = app.video_out(ready);
                 app.engine_event(engine::Event::Failed("no mpv".into()));
             }
             assert!(app.video_on);
