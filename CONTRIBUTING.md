@@ -63,7 +63,7 @@ Lapin UX is described as a desktop you already know how to use, with a zero lear
 
 ## Licence
 
-Lapin Media Player's own code is MIT, see [LICENSE](LICENSE). It also links the GPL-3.0-only Lapin UX crates, so the GPL-3.0 terms apply to what is built with them. By sending a change you agree that it is released under the licence of the code it changes. Third-party assets keep their own licences, listed in [CREDITS.md](CREDITS.md). Please don't add anything you don't have the right to share, and don't add Microsoft logos, artwork or proprietary fonts.
+Lapin Media Player is released under GPL-3.0-only, see [LICENSE](LICENSE). By sending a change you agree that it is released under GPL-3.0-only. Third-party assets keep their own licences, listed in [CREDITS.md](CREDITS.md). Please don't add anything you don't have the right to share, and don't add Microsoft logos, artwork or proprietary fonts.
 
 ## Questions
 

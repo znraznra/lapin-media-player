@@ -1,8 +1,7 @@
 # Credits
 
-Lapin Media Player's own code is MIT-licensed. It builds on these open-source
-projects, each under its own licence. The built program includes the GPL-3.0-only
-Lapin UX crates listed below, so it is distributed under the GPL-3.0 terms.
+Lapin Media Player is released under GPL-3.0-only. It builds on these open-source
+projects, each under its own licence.
 
 | Component | Use | Licence | How it gets here | Source |
 |---|---|---|---|---|

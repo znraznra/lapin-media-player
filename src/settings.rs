@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 //! The player's own settings, kept in `dev.lapinux.MediaPlayer/settings.json`.
 //! Nothing here is shared with another app or desktop.
 

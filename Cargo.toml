@@ -3,7 +3,7 @@ name = "lapin-ux-media-player"
 description = "Lapin Media Player: a music library and video player on the mpv engine"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 rust-version = "1.93"
 repository = "https://github.com/znraznra/lapin-media-player"
 
