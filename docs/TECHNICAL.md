@@ -6,7 +6,7 @@ This is the overview of how Lapin Media Player is built and what each part does.
 
 | Area | What it covers |
 |---|---|
-| [Engine and video](technical/engine-and-video.md) | mpv as a separate process for music and radio, libmpv for video inside the window, the graphics card routes |
+| [Engine and video](technical/engine-and-video.md) | libmpv inside the player for music, radio, video in the window and the video fallback, the graphics card routes |
 | [Library and music](technical/library-and-music.md) | Two views, music pages, playlists, how the library is built, favourites, output device, mini player |
 | [Menus, properties and tags](technical/menus-and-info.md) | The menu bar, the small windows, statistics, tag and cover editing, file dialogs |
 | [Radio](technical/radio.md) | Stations, the Radio Browser directory, retries, logos |
@@ -22,7 +22,7 @@ Nothing leaves the computer until the user asks. Playing a station, typing a web
 
 ## Files the player writes
 
-Everything is kept in `~/.config/dev.lapinux.MediaPlayer`, except the temporary mpv socket when `XDG_RUNTIME_DIR` is missing.
+Everything is kept in `~/.config/dev.lapinux.MediaPlayer`.
 
 | File | Holds |
 |---|---|
