@@ -8,7 +8,7 @@ This is the overview of how Lapin Media Player is built and what each part does.
 |---|---|
 | [Engine and video](technical/engine-and-video.md) | mpv as a separate process for music and radio, libmpv for video inside the window, the graphics card routes |
 | [Library and music](technical/library-and-music.md) | Two views, music pages, playlists, how the library is built, favourites, output device, mini player |
-| [Menus, properties and tags](technical/menus-and-info.md) | The menu bar, the details panel, statistics, tag and cover editing, file dialogs |
+| [Menus, properties and tags](technical/menus-and-info.md) | The menu bar, the small windows, statistics, tag and cover editing, file dialogs |
 | [Radio](technical/radio.md) | Stations, the Radio Browser directory, retries, logos |
 | [System integration](technical/system-integration.md) | MPRIS and media keys, sleep inhibitor, default player, coexistence with Lapin UX |
 | [Settings](technical/settings.md) | Every page of the Settings screen and where its values are kept |

@@ -136,7 +136,7 @@ fn side_entry<'a>(icon_name: &'static str, label: String, selected: bool, messag
     button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::nav(selected)).on_press(message).into()
 }
 
-fn plural(n: usize, word: &str) -> String {
+pub(super) fn plural(n: usize, word: &str) -> String {
     if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
@@ -301,19 +301,6 @@ impl App {
         if self.playlists.get(id).is_none() {
             self.pages.retain(|p| *p != Page::Playlist(id));
         }
-    }
-
-    /// Asks which playlist the waiting songs go into.
-    pub(super) fn add_bar(&self) -> Option<Element<'_, Message>> {
-        let songs = self.adding.as_ref()?;
-        let mut choices: Vec<Element<'_, Message>> = Vec::with_capacity(self.playlists.lists.len() + 3);
-        choices.push(text::body(format!("Add {} to:", plural(songs.len(), "song"))).into());
-        for p in &self.playlists.lists {
-            choices.push(crate::palette::plain(p.name.clone()).on_press(Message::AddTo(p.id)).into());
-        }
-        choices.push(crate::palette::primary("New playlist...").on_press(Message::AddToNew).into());
-        choices.push(button::text("Cancel").on_press(Message::CancelAdd).into());
-        Some(container(widget::flex_row(choices).row_spacing(8).column_spacing(8)).padding([6, 12]).into())
     }
 
     // ---- sidebar ----

@@ -610,7 +610,8 @@ impl App {
         true
     }
 
-    /// "N items selected", with what can be done with them.
+    /// "N items selected", with what can be done with them, at the foot of
+    /// the window over the status bar.
     pub(super) fn selection_bar(&self) -> Option<Element<'_, Message>> {
         let songs = self.selection.as_ref()?;
         let count = match songs.len() {

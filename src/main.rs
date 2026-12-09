@@ -19,6 +19,7 @@ mod pages;
 mod palette;
 mod pick;
 mod playlists;
+mod popup;
 mod positions;
 mod prefs;
 mod radio;
@@ -145,8 +146,9 @@ const QUEUE_EDGE: f32 = 8.0;
 const DRAWER_WIDTH: f32 = 300.0;
 const DRAWER_RIGHT: f32 = 12.0 + 30.0 + 4.0;
 
-/// Below this window width the transport bar folds its volume slider into a
-/// speaker button, as the prototype does at 900 px.
+/// Below this window width the transport bar is laid out as the mini
+/// player's: it keeps mute and the volume slider, and leaves the output device
+/// and queue buttons to the View menu.
 const NARROW_WIDTH: f32 = 900.0;
 const TUNES: [video::Tune; 4] = [video::Tune::SubDelay, video::Tune::AudioDelay, video::Tune::SubScale, video::Tune::SubPos];
 
@@ -196,6 +198,22 @@ impl Ask {
             Ask::NewPlaylist => "Name of the new playlist",
             Ask::RenamePlaylist(_) => "New name for the playlist",
             Ask::GoTo => "Time to go to, such as 1:23 or 83",
+        }
+    }
+
+    /// The title of the window it is asked in.
+    fn title(self) -> &'static str {
+        match self {
+            Ask::Open => "Open address or path",
+            Ask::ImportPlaylist => "Import playlist",
+            Ask::ExportPlaylist => "Save queue",
+            Ask::ImportStations => "Import stations",
+            Ask::ExportStations => "Export stations",
+            Ask::LibraryFolder => "Add folder to library",
+            Ask::Subtitles(_) => "Load subtitles",
+            Ask::NewPlaylist => "New playlist",
+            Ask::RenamePlaylist(_) => "Rename playlist",
+            Ask::GoTo => "Go to time",
         }
     }
 }
@@ -445,7 +463,10 @@ enum Message {
     /// Gives up waiting for the window to reach the size of switch number `n`.
     ReleaseLimits(u32),
     /// Shows or hides the volume slider of a narrow window.
-    ToggleVolumePop,
+    /// A small window's title bar was taken hold of.
+    PopupDrag(popup::Popup),
+    /// A small window was closed from outside, as its close button would.
+    PopupClosed(popup::Popup),
     /// A song list column edge was grabbed: 0 is between Title and Album, 1
     /// between Album and Time.
     ColumnGrab(usize),
@@ -511,7 +532,7 @@ struct App {
     /// Station being played, so the star and the stream title can follow it.
     station: Option<usize>,
     show_queue: bool,
-    /// Width of the window. Under `NARROW_WIDTH` the volume slider is folded away.
+    /// Width of the window. Under `NARROW_WIDTH` the bar is laid out as the mini player's.
     window_width: f32,
     /// The song list column edge being dragged, the pointer x where the drag
     /// began (known from the first move) and the widths at that point.
@@ -522,18 +543,17 @@ struct App {
     /// What the queue shows for each file, by path: title, artist and length in
     /// seconds. Taken from the library, or read once from a file outside it.
     queue_info: std::collections::HashMap<String, (String, String, u32)>,
-    /// The volume slider of a narrow window is open.
-    vol_open: bool,
-    /// Properties or the tag editor, under the transport bar.
+    /// Properties or the tag editor, in a window of its own.
     panel: Option<info::Panel>,
     /// Tells a late answer for an earlier panel apart.
     info_seq: u64,
     /// Tags are being written.
     saving: bool,
     show_stats: bool,
-    /// The statistics window, open while the statistics are on and no video
-    /// picture is on screen to lay them over.
-    stats_window: Option<cosmic::iced::window::Id>,
+    /// Each small window that is open, by `popup::Popup::index`, with the
+    /// title it was given. The statistics have one while they are on and no
+    /// video picture is on screen to lay them over.
+    popups: [Option<(cosmic::iced::window::Id, String)>; 4],
     /// What each engine last reported for the statistics, by mpv property.
     stats_music: std::collections::BTreeMap<String, String>,
     stats_video: std::collections::BTreeMap<String, String>,
@@ -1573,36 +1593,6 @@ impl App {
         self.video_on && (self.fullscreen || (!self.mini && self.pages.is_empty() && self.section == Section::Videos))
     }
 
-    /// Opens or closes the statistics window. The statistics lie over the
-    /// picture while it is on screen, and are in a window of their own
-    /// otherwise, so they never push the page about.
-    fn sync_stats_window(&mut self) -> Task<Message> {
-        let wanted = self.show_stats && !self.picture_on_screen();
-        match (wanted, self.stats_window) {
-            (true, None) => {
-                let size = info::STATS_WINDOW_SIZE;
-                let (id, open) = cosmic::iced::window::open(cosmic::iced::window::Settings {
-                    size,
-                    min_size: Some(size),
-                    max_size: Some(size),
-                    resizable: false,
-                    minimizable: false,
-                    // it draws its own title bar, as the player does
-                    decorations: false,
-                    platform_specific: cosmic::iced::window::settings::PlatformSpecific { application_id: APP_ID.into(), ..Default::default() },
-                    ..Default::default()
-                });
-                self.stats_window = Some(id);
-                Task::batch([open.discard(), self.set_window_title("Statistics".into(), id)])
-            }
-            (false, Some(id)) => {
-                self.stats_window = None;
-                cosmic::iced::window::close(id)
-            }
-            _ => Task::none(),
-        }
-    }
-
     /// The picture is on a surface of its own below the window, so the window has to let it through.
     fn surface_shown(&self) -> bool {
         self.fullscreen && self.video_on && matches!(self.frame, Some(video::Picture::Surface(_)))
@@ -1894,35 +1884,20 @@ impl App {
                 card = card.push(icon_btn(if fav { "starred-symbolic" } else { "non-starred-symbolic" }, if fav { "Remove from favourites" } else { "Add to favourites" }, Message::ToggleFavourite(item.target.clone())));
             }
         }
-        let volume = || slider(0.0..=100.0f32, self.volume.min(100.0) as f32, Message::Volume).name("Volume").class(lapin_ux_ui::slider()).width(Length::Fixed(110.0));
+        let volume = slider(0.0..=100.0f32, self.volume.min(100.0) as f32, Message::Volume).name("Volume").class(lapin_ux_ui::slider()).width(Length::Fixed(110.0));
         let vol_icon = if self.muted || self.volume <= 0.0 { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" };
-        // a narrow window keeps only a speaker button, and its slider opens under
-        // the bar; the mini player has no room below, so it keeps both in the bar
-        let narrow = !self.mini && self.window_width < NARROW_WIDTH;
-        let mut right = row::with_capacity(5).spacing(4).align_y(Alignment::Center);
-        if narrow {
-            right = right.push(icon_btn("audio-volume-high-symbolic", "Volume", Message::ToggleVolumePop).class(palette::disc(self.vol_open)));
-        } else {
-            right = right.push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute))).push(volume());
-        }
-        // full screen shows only the picture and these controls, and the mini
-        // player only the bar, so there is no panel to open
-        if !self.fullscreen && !self.mini {
+        // a narrow window lays the bar out as the mini player does: mute and the
+        // slider stay, and the output device and queue are in the View menu
+        let narrow = self.mini || self.window_width < NARROW_WIDTH;
+        let mut right = row::with_capacity(4).spacing(4).align_y(Alignment::Center).push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute))).push(volume);
+        // full screen shows only the picture and these controls, so there is no
+        // panel to open
+        if !self.fullscreen && !narrow {
             right = right
                 .push(icon_btn("audio-headphones-symbolic", "Output device", Message::Do(Action::ToggleDevices)).class(palette::disc(self.show_devices)))
                 .push(icon_btn("view-list-symbolic", "Queue", Message::Do(Action::ToggleQueue)).class(palette::disc(self.show_queue || self.inline_queue())));
         }
-        let bar = row::with_capacity(3).spacing(12).align_y(Alignment::Center).push(left).push(container(card).width(Length::Fill).padding([8, 12]).class(palette::now_card())).push(right);
-        let mut controls = column::with_capacity(2).push(bar);
-        if narrow && self.vol_open {
-            let pop = row::with_capacity(3)
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .push(widget::Space::new().width(Length::Fill))
-                .push(icon_btn(vol_icon, "Mute", Message::Do(Action::Mute)))
-                .push(volume());
-            controls = controls.push(pop);
-        }
+        let controls = row::with_capacity(3).spacing(12).align_y(Alignment::Center).push(left).push(container(card).width(Length::Fill).padding([8, 12]).class(palette::now_card())).push(right);
         let bar = container(controls).padding([8, 12]).width(Length::Fill).class(palette::panel());
         if self.mini {
             // the bar is the whole window below the title bar
@@ -2392,8 +2367,14 @@ impl App {
             }
             Message::ToggleFullscreen => return self.set_fullscreen(!self.fullscreen),
             Message::LeaveFullscreen => {
-                // Escape closes an open menu before it leaves full screen
-                if !self.cancel_capture() && !self.close_menu_step() && !std::mem::take(&mut self.show_devices) && !std::mem::take(&mut self.about) && self.panel.take().is_none() {
+                // Escape closes an open menu or small window before it leaves full screen
+                if self.cancel_capture() || self.close_menu_step() {
+                    return Task::none();
+                }
+                if self.ask.is_some() {
+                    return self.handle(Message::AskCancel);
+                }
+                if self.adding.take().is_none() && !std::mem::take(&mut self.show_devices) && !std::mem::take(&mut self.about) && self.panel.take().is_none() {
                     return self.set_fullscreen(false);
                 }
             }
@@ -2634,7 +2615,16 @@ impl App {
                 }
             }
             Message::Nudge => {}
-            Message::ToggleVolumePop => self.vol_open = !self.vol_open,
+            Message::PopupDrag(popup) => {
+                if let Some((id, _)) = self.popups[popup.index()] {
+                    return cosmic::iced::window::drag(id);
+                }
+            }
+            Message::PopupClosed(popup) => {
+                // the window is gone already
+                self.popups[popup.index()] = None;
+                return self.dismiss_popup(popup);
+            }
             Message::ColumnGrab(edge) => self.col_drag = Some((edge, None, self.settings.song_columns)),
             Message::ColumnMove(x) => {
                 if let Some((edge, start, widths)) = &mut self.col_drag {
@@ -2849,7 +2839,6 @@ impl cosmic::Application for App {
             col_drag: None,
             queue_drag: None,
             queue_info: std::collections::HashMap::new(),
-            vol_open: false,
             hide_video_queue: false,
             scan_wanted: false,
             devices: Vec::new(),
@@ -2934,7 +2923,7 @@ impl cosmic::Application for App {
             info_seq: 0,
             saving: false,
             show_stats: false,
-            stats_window: None,
+            popups: Default::default(),
             stats_music: Default::default(),
             stats_video: Default::default(),
             confirm_delete: None,
@@ -2985,8 +2974,8 @@ impl cosmic::Application for App {
             video::subscription(self.settings.gpu_video, self.settings.direct_video, self.video_size.clone(), self.full_flag.clone()).map(Message::Video),
             cosmic::iced::window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
         ];
-        // Escape also closes menus and panels when no video is shown
-        if (self.menu.is_some() || self.panel.is_some() || self.prefs.capturing.is_some() || self.about || self.show_devices) && !self.video_on {
+        // Escape also closes menus and small windows when no video is shown
+        if (self.menu.is_some() || self.ask.is_some() || self.adding.is_some() || self.panel.is_some() || self.prefs.capturing.is_some() || self.about || self.show_devices) && !self.video_on {
             subs.push(cosmic::iced::event::listen_with(key_message));
         }
         if self.video_on {
@@ -3005,12 +2994,12 @@ impl cosmic::Application for App {
     }
 
     fn on_close_requested(&self, id: cosmic::iced::window::Id) -> Option<Message> {
-        (self.stats_window == Some(id)).then_some(Message::Info(info::Msg::WindowGone(id)))
+        self.popup_of(id).map(Message::PopupClosed)
     }
 
     fn view_window(&self, id: cosmic::iced::window::Id) -> Element<'_, Message> {
-        if self.stats_window == Some(id) {
-            return self.stats_window_view();
+        if let Some(popup) = self.popup_of(id) {
+            return self.popup_view(popup);
         }
         widget::Space::new().width(Length::Fill).height(Length::Fill).into()
     }
@@ -3037,20 +3026,17 @@ impl cosmic::Application for App {
         if let Some(read) = self.read_queue_info() {
             task = Task::batch([task, read]);
         }
-        // the statistics move between the picture and their own window
-        task = Task::batch([task, self.sync_stats_window()]);
+        // prompts, the playlist chooser, Properties and the statistics open
+        // and close their own windows
+        task = Task::batch([task, self.sync_popups()]);
         // the mini player has no menus, and the right-click menu goes with the picture
         let picture = self.video_on && (self.fullscreen || (self.pages.is_empty() && self.section == Section::Videos));
         if self.menu.is_some_and(|m| self.mini || (m.id == MenuId::Video && !picture)) {
             self.menu = None;
         }
-        // full screen is only for the picture, while prompts and the playlist chooser need the window
+        // full screen is only for the picture, and leaving it keeps the small windows in sight
         if self.fullscreen && (!self.video_on || self.ask.is_some() || self.adding.is_some() || self.panel.is_some()) {
             task = Task::batch([task, self.set_fullscreen(false)]);
-        }
-        // the mini player has no room for the prompt or a panel; resize after any full screen exit
-        if self.mini && (self.ask.is_some() || self.panel.is_some()) {
-            task = task.chain(self.do_action(Action::ToggleMini));
         }
         // only a window without its own background lets a surface below it be seen
         self.core.window.content_container = !self.surface_shown();
@@ -3115,28 +3101,13 @@ impl App {
             // the queue draws its own edge, which is also where it is resized
             main = main.push(container(self.queue_panel()).height(Length::Fill).class(palette::panel()));
         }
-        let mut page = column::with_capacity(7);
-        if let Some((kind, value)) = &self.ask {
-            let ask = row::with_capacity(3)
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .push(text_input::text_input(kind.label(), value).on_input(Message::AskInput).on_submit(|_| Message::AskSubmit).width(Length::Fill))
-                .push(crate::palette::primary("OK").on_press(Message::AskSubmit))
-                .push(crate::palette::plain("Cancel").on_press(Message::AskCancel));
-            page = page.push(container(ask).padding([4, 16]));
-        }
-        if self.ask.is_none() {
-            if let Some(bar) = self.add_bar() {
-                page = page.push(bar);
-            }
-        }
+        // nothing opens between the bar and the page: prompts, the playlist
+        // chooser and Properties have windows of their own, and the selection
+        // sits at the foot, over the status bar
+        let mut page = column::with_capacity(5).push(container(main).height(Length::Fill));
         if let Some(bar) = self.selection_bar() {
-            page = page.push(bar);
+            page = page.push(palette::line()).push(bar);
         }
-        if let Some(panel) = self.info_panel() {
-            page = page.push(panel);
-        }
-        page = page.push(container(main).height(Length::Fill));
         page = page.push(palette::line()).push(status_bar(self));
         // the output device list opens over the page, under its button. Always
         // a stack, so opening it does not reset the page under it.
@@ -3402,10 +3373,38 @@ mod tests {
         let mut app = app(Vec::new());
         app.mini = true;
         app.window_width = MINI_SIZE.width;
-        app.vol_open = true;
         let _ = cosmic::Application::view(&app);
         assert!(app.do_action(Action::Maximise).units() == 0);
         assert!(app.handle(Message::WindowMaximise).units() == 0);
+    }
+
+    #[test]
+    fn small_windows_open_close_and_build() {
+        use popup::Popup;
+        let mut app = app(Vec::new());
+        app.mini = true;
+        let song = playlists::Song { title: "One".into(), artist: String::new(), target: "/music/one.mp3".into(), video: false };
+        app.adding = Some(vec![song.clone()]);
+        let _ = app.sync_popups();
+        assert!(app.popups[Popup::Add.index()].is_some());
+        let _ = app.popup_view(Popup::Add);
+        // naming a new playlist takes over from the chooser, in its own window
+        let _ = app.handle(Message::AddToNew);
+        let _ = app.sync_popups();
+        assert!(app.popups[Popup::Add.index()].is_none());
+        let (id, title) = app.popups[Popup::Ask.index()].clone().expect("prompt window");
+        assert_eq!(title, "New playlist");
+        let _ = app.popup_view(Popup::Ask);
+        // the window manager closing it cancels the prompt, and the mini player stays
+        let _ = app.handle(cosmic::Application::on_close_requested(&app, id).expect("its own window"));
+        assert!(app.ask.is_none() && app.adding.is_none() && app.mini);
+        let _ = app.sync_popups();
+        assert!(app.popups.iter().all(Option::is_none));
+        // the selection sits at the foot of a narrow window
+        app.mini = false;
+        app.window_width = NARROW_WIDTH - 1.0;
+        app.selection = Some(vec![song]);
+        let _ = cosmic::Application::view(&app);
     }
 
     #[test]

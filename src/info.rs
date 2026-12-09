@@ -307,10 +307,8 @@ pub enum Msg {
     Saved(u64, Result<(), String>),
     Close,
     ToggleStats,
-    /// The statistics window's title bar was taken hold of.
-    DragStats,
-    /// A window closed; the statistics are off if it was theirs.
-    WindowGone(cosmic::iced::window::Id),
+    /// The statistics window was closed.
+    HideStats,
 }
 
 fn extension(path: &Path) -> String {
@@ -614,17 +612,7 @@ impl App {
             }
             Msg::Close => self.panel = None,
             Msg::ToggleStats => self.show_stats = !self.show_stats,
-            Msg::DragStats => {
-                if let Some(id) = self.stats_window {
-                    return cosmic::iced::window::drag(id);
-                }
-            }
-            Msg::WindowGone(id) => {
-                if self.stats_window == Some(id) {
-                    self.stats_window = None;
-                    self.show_stats = false;
-                }
-            }
+            Msg::HideStats => self.show_stats = false,
         }
         Task::none()
     }
@@ -734,46 +722,30 @@ impl App {
         container(shown).padding(12).into()
     }
 
-    /// The statistics window: a title bar to move it by and a close button,
-    /// then the lines. It has one size, made to hold every line.
-    pub(super) fn stats_window_view(&self) -> Element<'_, Message> {
-        let name = container(text::body("Statistics").size(13).font(cosmic::font::semibold())).padding([0, 0, 0, 10]).width(Length::Fill).height(Length::Fill).align_y(Alignment::Center);
-        let drag = widget::mouse_area(name).on_press(Message::Info(Msg::DragStats));
-        let close = button::custom(container(crate::icons::icon("lapin-window-close", 16)).center(Length::Fill))
-            .width(Length::Fixed(32.0))
-            .height(Length::Fixed(28.0))
-            .padding(0)
-            .name("Close statistics")
-            .on_press(Message::Info(Msg::ToggleStats))
-            .class(palette::close_button());
-        let bar = container(row::with_capacity(2).spacing(8).padding([0, 6]).align_y(Alignment::Center).push(drag).push(close))
-            .width(Length::Fill)
-            .height(Length::Fixed(40.0))
-            .align_y(Alignment::Center)
-            .class(palette::panel());
-        let bar = lapin_ux_ui::a11y::group("Title bar", column::with_capacity(2).push(bar).push(palette::line()));
-        let body = container(scrollable(self.stats_rows(STATS_WINDOW_LABEL, true))).padding([12, 16]).width(Length::Fill).height(Length::Fill);
-        let page = column::with_capacity(2).push(bar).push(body);
-        container(lapin_ux_ui::a11y::group("Statistics", page)).class(palette::background()).width(Length::Fill).height(Length::Fill).into()
+    /// The statistics window's lines. The window has one size, made to hold
+    /// every line.
+    pub(super) fn stats_body(&self) -> Element<'_, Message> {
+        container(scrollable(self.stats_rows(STATS_WINDOW_LABEL, true))).padding([12, 16]).width(Length::Fill).height(Length::Fill).into()
     }
 
-    /// Properties or the tag editor, under the transport bar.
-    pub(super) fn info_panel(&self) -> Option<Element<'_, Message>> {
-        let panel = self.panel.as_ref()?;
-        let (name, title) = match panel {
+    /// The window's title: Properties or the tag editor, and which file.
+    pub(super) fn info_title(&self) -> Option<String> {
+        let (name, title) = match self.panel.as_ref()? {
             Panel::Properties { title, .. } => ("Properties", clean(title)),
             Panel::Tags(editor) => ("Tags and cover art", editor.path.file_name().map(|n| clean(&n.to_string_lossy())).unwrap_or_default()),
         };
-        let header = row::with_capacity(3)
-            .spacing(12)
-            .align_y(Alignment::Center)
-            .push(text::heading(format!("{name}: {title}")))
-            .push(widget::space::horizontal())
-            .push(button::text("Close").on_press(Message::Info(Msg::Close)));
+        Some(if title.is_empty() { name.to_string() } else { format!("{name}: {title}") })
+    }
+
+    /// Properties or the tag editor, in a window of one size. The lines
+    /// scroll; Save stays at the bottom.
+    pub(super) fn info_body(&self) -> Element<'_, Message> {
+        let Some(panel) = self.panel.as_ref() else { return widget::Space::new().into() };
         fn line<'a>(label: String, value: Element<'a, Message>) -> Element<'a, Message> {
-            row::with_capacity(2).spacing(8).align_y(Alignment::Center).push(text::body(label).width(Length::Fixed(220.0))).push(value).into()
+            row::with_capacity(2).spacing(8).align_y(Alignment::Center).push(text::body(label).width(Length::Fixed(180.0))).push(value).into()
         }
         let mut body = column::with_capacity(16).spacing(6);
+        let mut save = None;
         match panel {
             Panel::Properties { rows, loading, .. } => {
                 if *loading {
@@ -801,15 +773,14 @@ impl App {
                     }
                     body = body.push(text::caption("A picture file in the same folder is still shown instead of the one inside the file."));
                 }
-                let save = button::suggested(if self.saving { "Saving..." } else { "Save" }).on_press_maybe((!self.saving).then_some(Message::Info(Msg::Save)));
-                body = body.push(save);
+                save = Some(button::suggested(if self.saving { "Saving..." } else { "Save" }).on_press_maybe((!self.saving).then_some(Message::Info(Msg::Save))));
             }
         }
-        let content = column::with_capacity(2)
-            .spacing(8)
-            .push(header)
-            .push(container(scrollable(container(body).padding([0, 12, 0, 0]))).max_height(260.0));
-        Some(container(lapin_ux_ui::a11y::group(name, content)).padding([8, 16]).width(Length::Fill).into())
+        let mut page = column::with_capacity(2).spacing(10).padding([12, 16]).push(scrollable(container(body).padding([0, 12, 0, 0])).height(Length::Fill));
+        if let Some(save) = save {
+            page = page.push(row::with_capacity(2).push(widget::space::horizontal()).push(save));
+        }
+        page.into()
     }
 }
 
