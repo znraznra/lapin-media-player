@@ -14,7 +14,7 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/znraznra/lapin-media-player"
 license=('MIT')
 depends=(
-    # Music runs mpv, video links its library
+    # Music, radio and video all play through libmpv
     'mpv' 'libmpv.so'
     'ffmpeg' 'curl'
     'libglvnd' 'mesa' 'libxkbcommon' 'wayland' 'fontconfig'
