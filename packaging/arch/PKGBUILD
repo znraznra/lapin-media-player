@@ -167,6 +167,9 @@ package() {
     install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg
     # Default for audio and video, read by Lapin UX sessions only
     install -Dm644 -t "$pkgdir/usr/share/applications" data/lapinux-mimeapps.list
+    # COSMIC's file manager reads "<desktop>-mimeapps.list" using the whole
+    # XDG_CURRENT_DESKTOP ("lapinux:cosmic"), so it needs the same file under that name
+    ln -sf lapinux-mimeapps.list "$pkgdir/usr/share/applications/lapinux:cosmic-mimeapps.list"
     # libmpv for the player alone, in its own folder
     install -dm755 "$pkgdir$_libmpv_prefix/lib"
     cp -a "$(_libmpv_lib)"/libmpv.so* "$pkgdir$_libmpv_prefix/lib/"
