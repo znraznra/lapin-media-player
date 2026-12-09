@@ -1,0 +1,77 @@
+name: CodeRabbit badge
+
+# Counts every review CodeRabbit has left in this repository and writes the
+# number to coderabbit.json on the `badges` branch, which the README badge reads.
+# It never touches main or any other branch, and runs no code from pull requests.
+#
+# It runs after every CodeRabbit review, through "CodeRabbit review seen". That
+# step is needed because a review on a pull request from a fork only gets a
+# read-only token, while this follow-up run gets write access to `badges`.
+on:
+  workflow_run:
+    workflows: ["CodeRabbit review seen"]
+    types: [completed]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: coderabbit-badge
+  cancel-in-progress: false
+
+jobs:
+  count:
+    name: Count CodeRabbit reviews
+    # Skip reviews by anyone else: "CodeRabbit review seen" skips its job for those.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Count reviews
+        id: count
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          total=0
+          for pr in $(gh api --paginate "repos/$REPO/pulls?state=all&per_page=100" --jq '.[].number'); do
+            n=$(gh api --paginate "repos/$REPO/pulls/$pr/reviews?per_page=100" \
+                  --jq '[.[] | select(.user.login == "coderabbitai[bot]")] | length' \
+                | awk '{ s += $1 } END { print s + 0 }')
+            total=$((total + n))
+          done
+          echo "total=$total" >> "$GITHUB_OUTPUT"
+          echo "CodeRabbit reviews: $total"
+
+      - name: Publish to the badges branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TOTAL: ${{ steps.count.outputs.total }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/badges"
+          mkdir -p "$dir" && cd "$dir"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if git fetch -q --depth 1 origin badges; then
+            git checkout -q -B badges FETCH_HEAD
+          else
+            git checkout -q --orphan badges
+          fi
+          printf '{"schemaVersion":1,"label":"reviewed by CodeRabbit","message":"%s","color":"FF570A","labelColor":"171717"}\n' "$TOTAL" > coderabbit.json
+          git add coderabbit.json
+          if git diff --cached --quiet; then
+            echo "Count unchanged."
+            exit 0
+          fi
+          git commit -q -m "CodeRabbit reviews: $TOTAL"
+          git push -q origin badges
