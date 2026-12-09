@@ -7,8 +7,11 @@
 //! (`direct.rs`, off unless asked for) mpv draws on the graphics card: in full
 //! screen the picture goes to the screen as a buffer on a surface of its own, and
 //! in a window it is read back for the same image widget. If that cannot start,
-//! the usual way is used. Music and radio never come here; they stay on the mpv
-//! process in `engine.rs`.
+//! the usual way is used.
+//!
+//! Music and radio use the same libmpv, without a picture: `audio_subscription`
+//! starts it in audio mode on its own thread, so no separate `mpv` program runs.
+//! The trade-off: a crash inside libmpv now closes the whole window.
 //!
 //! One thread owns the libmpv handle and the render context. Everything the
 //! window needs to know goes out as the same `engine::Event`s the music engine
@@ -436,6 +439,8 @@ enum Kind {
     Flag,
     Double,
     Text,
+    /// A structured value (a list or a map), read as JSON.
+    Node,
 }
 
 const OBSERVED: &[(&str, Kind)] = &[
@@ -472,10 +477,46 @@ const OBSERVED: &[(&str, Kind)] = &[
     ("audio-bitrate", Kind::Text),
 ];
 
+/// What the music engine follows: the properties `property` maps, read with the
+/// same kinds as the video engine uses.
+const AUDIO_OBSERVED: &[(&str, Kind)] = &[
+    ("pause", Kind::Flag),
+    ("time-pos", Kind::Double),
+    ("duration", Kind::Double),
+    ("volume", Kind::Double),
+    ("mute", Kind::Flag),
+    ("speed", Kind::Double),
+    ("media-title", Kind::Text),
+    ("metadata", Kind::Node),
+    ("vid", Kind::Node),
+    ("audio-device-list", Kind::Node),
+    ("audio-device", Kind::Text),
+    // the statistics (info::STATS)
+    ("file-format", Kind::Text),
+    ("video-codec", Kind::Text),
+    ("video-params/w", Kind::Text),
+    ("video-params/h", Kind::Text),
+    ("container-fps", Kind::Text),
+    ("video-bitrate", Kind::Text),
+    ("frame-drop-count", Kind::Text),
+    ("decoder-frame-drop-count", Kind::Text),
+    ("hwdec-current", Kind::Text),
+    ("audio-codec-name", Kind::Text),
+    ("audio-params/samplerate", Kind::Text),
+    ("audio-params/channel-count", Kind::Text),
+    ("audio-bitrate", Kind::Text),
+];
+
 /// Whether the window follows this property.
 #[cfg(test)]
 pub(crate) fn observes(name: &str) -> bool {
     OBSERVED.iter().any(|(n, _)| *n == name)
+}
+
+/// Whether the music player follows this property.
+#[cfg(test)]
+pub(crate) fn observes_audio(name: &str) -> bool {
+    AUDIO_OBSERVED.iter().any(|(n, _)| *n == name)
 }
 
 // ---- libmpv thread ----------------------------------------------------------
@@ -590,20 +631,21 @@ struct Player {
 }
 
 impl Player {
-    fn start(gpu: bool, wake: *mut c_void, mut card: Option<Direct>) -> Result<Player, String> {
+    /// `audio` is the music engine: no render context, so libmpv plays sound and
+    /// shows a video only in its own window, as the fallback does.
+    fn start(gpu: bool, wake: *mut c_void, mut card: Option<Direct>, audio: bool) -> Result<Player, String> {
         // SAFETY: plain libmpv calls on a handle we own; every failure path frees it.
         unsafe {
             let h = ffi::mpv_create();
             if h.is_null() {
-                return Err("The video engine (libmpv) could not start.".into());
+                return Err("libmpv could not start.".into());
             }
             let conf = engine::config_dir().join("mpv");
             let _ = std::fs::create_dir_all(&conf);
-            let opts: [(&str, String); 15] = [
+            let mut opts: Vec<(&str, String)> = vec![
                 // Our own folder: the user's ~/.config/mpv is neither read nor changed.
                 ("config", "no".into()),
                 ("config-dir", conf.display().to_string()),
-                ("vo", "libmpv".into()),
                 ("hwdec", hwdec_start(gpu).into()),
                 // A fallback picked for one file is undone before the next one loads.
                 ("reset-on-next-file", "hwdec,speed,ab-loop-a,ab-loop-b".into()),
@@ -618,10 +660,20 @@ impl Player {
                 ("audio-client-name", "Lapin Media Player".into()),
                 ("sub-auto", "fuzzy".into()),
             ];
+            if audio {
+                // Shown only when a video falls back to mpv's own window.
+                opts.extend([
+                    ("gapless-audio", "yes".into()),
+                    ("title", "Lapin Media Player".into()),
+                    ("wayland-app-id", "dev.lapinux.MediaPlayer.Video".into()),
+                ]);
+            } else {
+                opts.push(("vo", "libmpv".into()));
+            }
             // The software renderer cannot turn a picture, so mpv is told to leave
             // the turn alone and the app's own picture filter does it. The card
             // renderer turns pictures itself.
-            let turn = card.is_none().then(|| ("video-rotate", "no".to_string()));
+            let turn = (!audio && card.is_none()).then(|| ("video-rotate", "no".to_string()));
             for (k, v) in opts.iter().chain(turn.as_ref()) {
                 let (k, v) = (CString::new(*k).unwrap(), CString::new(v.as_str()).unwrap_or_default());
                 // An option an older libmpv does not know is not a reason to give up.
@@ -632,26 +684,34 @@ impl Player {
                 ffi::mpv_terminate_destroy(h);
                 return Err(format!("The video engine (libmpv) could not start ({}).", error_text(rc)));
             }
-            let created = match &mut card {
-                Some(card) => card.render_context(h),
-                None => software_context(h),
-            };
-            let ctx = match created {
-                Ok(ctx) if !ctx.is_null() => ctx,
-                failed => {
-                    ffi::mpv_terminate_destroy(h);
-                    let code = failed.err().unwrap_or_default();
-                    return Err(format!("The video engine could not draw pictures ({}).", error_text(code)));
+            let ctx = if audio {
+                std::ptr::null_mut()
+            } else {
+                let created = match &mut card {
+                    Some(card) => card.render_context(h),
+                    None => software_context(h),
+                };
+                match created {
+                    Ok(ctx) if !ctx.is_null() => ctx,
+                    failed => {
+                        ffi::mpv_terminate_destroy(h);
+                        let code = failed.err().unwrap_or_default();
+                        return Err(format!("The video engine could not draw pictures ({}).", error_text(code)));
+                    }
                 }
             };
             ffi::mpv_set_wakeup_callback(h, Some(wake_cb), wake);
-            ffi::mpv_render_context_set_update_callback(ctx, Some(wake_cb), wake);
-            for (i, (name, kind)) in OBSERVED.iter().enumerate() {
+            if !ctx.is_null() {
+                ffi::mpv_render_context_set_update_callback(ctx, Some(wake_cb), wake);
+            }
+            let observed = if audio { AUDIO_OBSERVED } else { OBSERVED };
+            for (i, (name, kind)) in observed.iter().enumerate() {
                 let n = CString::new(*name).unwrap();
                 let f = match kind {
                     Kind::Flag => ffi::mpv_format_MPV_FORMAT_FLAG,
                     Kind::Double => ffi::mpv_format_MPV_FORMAT_DOUBLE,
                     Kind::Text => ffi::mpv_format_MPV_FORMAT_STRING,
+                    Kind::Node => ffi::mpv_format_MPV_FORMAT_NODE,
                 };
                 ffi::mpv_observe_property(h, i as u64 + 1, n.as_ptr(), f);
             }
@@ -805,8 +865,11 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         // SAFETY: the render context goes first, then the handle (libmpv's rule).
+        // The music engine has no render context.
         unsafe {
-            ffi::mpv_render_context_free(self.rc);
+            if !self.rc.is_null() {
+                ffi::mpv_render_context_free(self.rc);
+            }
             ffi::mpv_terminate_destroy(self.h);
         }
     }
@@ -870,6 +933,57 @@ unsafe fn read_value(p: &ffi::mpv_event_property) -> Value {
             let s = unsafe { *(p.data as *const *const c_char) };
             if s.is_null() { Value::Null } else { json!(unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned()) }
         }
+        f if f == ffi::mpv_format_MPV_FORMAT_NODE => unsafe { node_value(p.data as *const ffi::mpv_node) },
+        _ => Value::Null,
+    }
+}
+
+/// A libmpv node as JSON: scalars, lists and maps, recursively.
+///
+/// # Safety
+/// `n` must point to a node that libmpv keeps alive for the call.
+unsafe fn node_value(n: *const ffi::mpv_node) -> Value {
+    if n.is_null() {
+        return Value::Null;
+    }
+    // SAFETY: the caller guarantees the node is valid; each union field is read
+    // only for the format that says it is set.
+    let node = unsafe { &*n };
+    match node.format {
+        f if f == ffi::mpv_format_MPV_FORMAT_STRING => {
+            let s = unsafe { node.u.string };
+            if s.is_null() { Value::Null } else { json!(unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned()) }
+        }
+        f if f == ffi::mpv_format_MPV_FORMAT_FLAG => json!(unsafe { node.u.flag } != 0),
+        f if f == ffi::mpv_format_MPV_FORMAT_INT64 => json!(unsafe { node.u.int64 }),
+        f if f == ffi::mpv_format_MPV_FORMAT_DOUBLE => json!(unsafe { node.u.double_ }),
+        f if f == ffi::mpv_format_MPV_FORMAT_NODE_ARRAY => {
+            let list = unsafe { node.u.list };
+            if list.is_null() {
+                return Value::Null;
+            }
+            let list = unsafe { &*list };
+            let items = (0..list.num.max(0) as usize).map(|i| unsafe { node_value(list.values.add(i)) });
+            Value::Array(items.collect())
+        }
+        f if f == ffi::mpv_format_MPV_FORMAT_NODE_MAP => {
+            let list = unsafe { node.u.list };
+            if list.is_null() {
+                return Value::Null;
+            }
+            let list = unsafe { &*list };
+            let mut map = serde_json::Map::new();
+            for i in 0..list.num.max(0) as usize {
+                // SAFETY: a map carries one key per value, both `num` long.
+                let key = unsafe { *list.keys.add(i) };
+                if key.is_null() {
+                    continue;
+                }
+                let key = unsafe { CStr::from_ptr(key) }.to_string_lossy().into_owned();
+                map.insert(key, unsafe { node_value(list.values.add(i)) });
+            }
+            Value::Object(map)
+        }
         _ => Value::Null,
     }
 }
@@ -882,13 +996,39 @@ fn start_player(gpu: bool, wake: *mut c_void, nudge: Option<std_mpsc::Sender<Msg
         let started = Direct::open(move || {
             let _ = nudge.send(Msg::Wake);
         })
-        .and_then(|card| Player::start(gpu, wake, Some(card)));
+        .and_then(|card| Player::start(gpu, wake, Some(card), false));
         match started {
             Ok(player) => return Ok(player),
             Err(why) => tracing::warn!("video cannot be sent straight to the screen: {why}"),
         }
     }
-    Player::start(gpu, wake, None)
+    Player::start(gpu, wake, None, false)
+}
+
+/// The music engine thread: libmpv plays sound in this process, with no
+/// picture and no render context. Serves commands until told to quit or until
+/// libmpv shuts down by itself.
+fn run_audio(rx: std_mpsc::Receiver<Msg>, wake: *mut c_void, engine: Engine, out: Shared) {
+    let mut player = match Player::start(false, wake, None, true) {
+        Ok(p) => p,
+        Err(why) => {
+            let _ = out.out.send(Out::Unavailable(why));
+            return;
+        }
+    };
+    let _ = out.out.send(Out::Event(Event::Ready(engine)));
+    while let Ok(msg) = rx.recv() {
+        match msg {
+            Msg::Quit => break,
+            Msg::Cmd(args, id) => player.command(&args, id, &out),
+            Msg::Wake => {
+                if !player.events(&out) {
+                    let _ = out.out.send(Out::Unavailable("The player engine stopped.".into()));
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /// The engine thread: starts libmpv, says it is ready, then serves it until
@@ -1013,6 +1153,64 @@ pub fn subscription(gpu: bool, card: bool, size: Arc<AtomicU64>, full: Arc<Atomi
                         for it in coalesce(batch) {
                             let _ = sink.send(it).await;
                         }
+                    }
+                }
+            }
+            // The thread has ended: retire the command route.
+            drop(cmds);
+            std::future::pending::<()>().await;
+        })
+    })
+}
+
+/// The music engine as an iced subscription: libmpv in this process, playing
+/// the sound of music and radio, with a video's own window as the fallback.
+pub fn audio_subscription() -> Subscription<Event> {
+    Subscription::run_with("lapin-ux-media-player-mpv", |_| {
+        stream::channel(64, |mut sink: futures::channel::mpsc::Sender<Event>| async move {
+            use futures::SinkExt;
+            let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
+            let (tx, rx) = std_mpsc::channel::<Msg>();
+            let (engine, mut cmds) = Engine::channel();
+            let shared = Shared {
+                out: out_tx,
+                pending: Arc::new(AtomicUsize::new(0)),
+                size: Arc::new(AtomicU64::new(0)),
+                full: Arc::new(AtomicBool::new(false)),
+            };
+            let wake = Box::new(tx.clone());
+            let thread = std::thread::Builder::new().name("lapin-audio".into()).spawn(move || {
+                // libmpv's callbacks point into `wake`; `run_audio` destroys libmpv before returning.
+                let pointer = &*wake as *const std_mpsc::Sender<Msg> as *mut c_void;
+                run_audio(rx, pointer, engine, shared);
+                drop(wake);
+            });
+            if let Err(e) = thread {
+                let _ = sink.send(Event::Failed(format!("The player engine could not start ({e})."))).await;
+                std::future::pending::<()>().await;
+                return;
+            }
+            let quit = QuitOnDrop(tx);
+            let mut commands_open = true;
+            loop {
+                tokio::select! {
+                    cmd = cmds.recv(), if commands_open => match cmd {
+                        Some((args, id)) => { let _ = quit.0.send(message(args, id)); }
+                        // Nobody can command it any more; keep reading what it still says.
+                        None => {
+                            commands_open = false;
+                            let _ = quit.0.send(Msg::Quit);
+                        }
+                    },
+                    item = out_rx.recv() => {
+                        let Some(item) = item else { break };
+                        let event = match item {
+                            Out::Event(e) => e,
+                            Out::Unavailable(why) => Event::Failed(why),
+                            // the music engine draws no pictures
+                            Out::Frame(..) | Out::Direct(_) => continue,
+                        };
+                        let _ = sink.send(event).await;
                     }
                 }
             }

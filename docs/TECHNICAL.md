@@ -6,7 +6,7 @@ This is the overview of how Lapin Media Player is built and what each part does.
 
 | Area | What it covers |
 |---|---|
-| [Engine and video](technical/engine-and-video.md) | mpv as a separate process for music and radio, libmpv for video inside the window, the graphics card routes |
+| [Engine and video](technical/engine-and-video.md) | libmpv inside the player for music, radio, video in the window and the video fallback, the graphics card routes |
 | [Library and music](technical/library-and-music.md) | Two views, music pages, playlists, how the library is built, favourites, output device, mini player |
 | [Menus, properties and tags](technical/menus-and-info.md) | The menu bar, the small windows, statistics, tag and cover editing, file dialogs |
 | [Radio](technical/radio.md) | Stations, the Radio Browser directory, retries, logos |
@@ -22,7 +22,7 @@ Nothing leaves the computer until the user asks. Playing a station, typing a web
 
 ## Files the player writes
 
-Everything is kept in `~/.config/dev.lapinux.MediaPlayer`, except the temporary mpv socket when `XDG_RUNTIME_DIR` is missing.
+Everything is kept in `~/.config/dev.lapinux.MediaPlayer`.
 
 | File | Holds |
 |---|---|
@@ -39,6 +39,6 @@ Everything is kept in `~/.config/dev.lapinux.MediaPlayer`, except the temporary 
 
 ## Build notes
 
-- `mpv` provides `libmpv.so` on Arch. It is needed to build and to run the package.
+- The package builds libmpv from mpv 0.42.0 source as a library only (no mpv program, no desktop entry) and installs it in `/usr/lib/lapin-media-player/lib`. The system's `mpv` package is not needed, and it is not required to be absent.
 - `curl` is a package dependency (radio directory and logos).
 - `ffprobe` and `ffmpeg` are used for tags and covers.

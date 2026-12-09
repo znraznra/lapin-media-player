@@ -903,7 +903,7 @@ mod tests {
     #[test]
     fn every_statistic_is_asked_of_both_players() {
         for (name, _) in STATS {
-            assert!(engine::observes(name), "{name} is not observed by the music player");
+            assert!(video::observes_audio(name), "{name} is not observed by the music player");
             assert!(video::observes(name), "{name} is not observed by the video player");
             let events = engine::property(name, &json!("1"));
             assert!(matches!(events.as_slice(), [engine::Event::Stat(n, _)] if n == name), "{name}");

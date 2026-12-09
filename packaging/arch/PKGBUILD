@@ -5,6 +5,11 @@
 # The player shares two crates with Lapin UX (pinned in Cargo.toml) and needs
 # the same patched libraries. The patches are taken from that same Lapin UX
 # commit in a private cargo home, so the revision in Cargo.toml is the only pin.
+#
+# libmpv is built here from mpv's source as a library only: the mpv program and
+# its desktop entry, icons and shell completions are left out. It is installed
+# in the player's own folder, so the system's mpv package is not needed and no
+# mpv program shows up in the application menu.
 
 pkgname=lapin-media-player
 pkgver=0.1.0.r0.g0000000
@@ -12,18 +17,31 @@ pkgrel=1
 pkgdesc="Lapin Media Player: a music library, radio and video player that works offline"
 arch=('x86_64' 'aarch64')
 url="https://github.com/znraznra/lapin-media-player"
-license=('GPL-3.0-only')
+license=('GPL-3.0-only' 'GPL-2.0-or-later AND LGPL-2.1-or-later')
 depends=(
-    # Music runs mpv, video links its library
-    'mpv' 'libmpv.so'
-    'ffmpeg' 'curl'
-    'libglvnd' 'mesa' 'libxkbcommon' 'wayland' 'fontconfig'
-    'xdg-utils' 'xdg-desktop-portal' 'cosmic-icon-theme'
+    # libmpv's runtime libraries, the same set the mpv package needs
+    'alsa-lib' 'curl' 'ffmpeg' 'glibc' 'jack' 'lcms2' 'libarchive' 'libass'
+    'libbluray' 'libcdio' 'libcdio-paranoia' 'libdisplay-info' 'libdrm'
+    'libdvdnav' 'libdvdread' 'libegl' 'libgl' 'libglvnd' 'libjpeg-turbo'
+    'libplacebo' 'libpulse' 'libsixel' 'libva' 'libvdpau' 'libx11' 'libxext'
+    'libxkbcommon' 'libxpresent' 'libxrandr' 'libxss' 'libxv' 'luajit' 'mesa'
+    'mujs' 'libpipewire' 'rubberband' 'sdl2' 'openal' 'uchardet' 'vapoursynth'
+    'vulkan-icd-loader' 'wayland' 'zlib'
+    # The player itself
+    'fontconfig' 'xdg-utils' 'xdg-desktop-portal' 'cosmic-icon-theme'
 )
-makedepends=('cargo' 'git')
+makedepends=(
+    'cargo' 'git' 'meson' 'python-docutils' 'ladspa' 'wayland-protocols'
+    'ffnvcodec-headers' 'vulkan-headers'
+)
 options=('!lto' '!strip')
 
 _src="$startdir/../.."
+_mpv=0.42.0
+_libmpv_prefix=/usr/lib/lapin-media-player
+
+source=("mpv-$_mpv::git+https://github.com/mpv-player/mpv.git#tag=v$_mpv")
+sha256sums=('SKIP')
 
 pkgver() {
     cd "$_src"
@@ -83,9 +101,32 @@ prepare() {
     _patch "$patches/smithay-clipboard" src/dnd/state.rs "$home"/git/checkouts/smithay-clipboard-*/*
 }
 
+_libmpv_build() {
+    # Installs into $srcdir/libmpv-root, the same layout as $_libmpv_prefix
+    meson setup "$srcdir/libmpv-build" "$srcdir/mpv-$_mpv" \
+        --prefix="$_libmpv_prefix" --libdir=lib --buildtype=plain \
+        --wrap-mode=nodownload --auto-features=auto \
+        -Dlibmpv=true -Dcplayer=false \
+        -Dgl-x11=enabled -Dcaca=disabled -Dcdda=enabled -Ddrm=enabled \
+        -Ddvbin=enabled -Ddvdnav=enabled -Dlibarchive=enabled -Dopenal=enabled \
+        -Dsdl2-audio=enabled -Dsdl2-video=enabled -Dsdl2-gamepad=enabled
+    meson compile -C "$srcdir/libmpv-build"
+    rm -rf "$srcdir/libmpv-root"
+    meson install -C "$srcdir/libmpv-build" --destdir "$srcdir/libmpv-root"
+}
+
+_libmpv_lib() { echo "$srcdir/libmpv-root$_libmpv_prefix/lib"; }
+
+_rustflags() {
+    # Keep the build folder out of the binary's debug info and panic messages.
+    # Link against the libmpv built above, found at run time in its install folder.
+    echo "${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$srcdir=/build -L native=$(_libmpv_lib) -C link-arg=-Wl,-rpath,$_libmpv_prefix/lib"
+}
+
 build() {
     export RUSTUP_TOOLCHAIN=stable
     local home="$srcdir/cargo-home" c
+    _libmpv_build
     cd "$_src"
     # Cargo doesn't notice edits to a git checkout.
     if [ -e "$srcdir/.repatched" ]; then
@@ -96,14 +137,20 @@ build() {
         done
         rm -f "$srcdir/.repatched"
     fi
-    # Keep the build folder out of the binary's debug info and panic messages
-    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$srcdir=/build"
+    RUSTFLAGS=$(_rustflags)
+    export RUSTFLAGS
     CARGO_HOME="$home" CARGO_TARGET_DIR="$srcdir/target" cargo build --frozen --release
 }
 
 check() {
     export RUSTUP_TOOLCHAIN=stable
     cd "$_src"
+    RUSTFLAGS=$(_rustflags)
+    export RUSTFLAGS
+    # The tests run before the install, so find libmpv in the build folder
+    local libdir
+    libdir=$(_libmpv_lib)
+    export LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     CARGO_HOME="$srcdir/cargo-home" CARGO_TARGET_DIR="$srcdir/target" cargo test --frozen --release
 }
 
@@ -116,6 +163,12 @@ package() {
     install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg
     # Default for audio and video, read by Lapin UX sessions only
     install -Dm644 -t "$pkgdir/usr/share/applications" data/lapinux-mimeapps.list
+    # libmpv for the player alone, in its own folder
+    install -dm755 "$pkgdir$_libmpv_prefix/lib"
+    cp -a "$(_libmpv_lib)"/libmpv.so* "$pkgdir$_libmpv_prefix/lib/"
     install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md CREDITS.md
     install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+    install -Dm644 "$srcdir/mpv-$_mpv/LICENSE.GPL" "$pkgdir/usr/share/licenses/$pkgname/mpv-LICENSE.GPL"
+    install -Dm644 "$srcdir/mpv-$_mpv/LICENSE.LGPL" "$pkgdir/usr/share/licenses/$pkgname/mpv-LICENSE.LGPL"
+    install -Dm644 "$srcdir/mpv-$_mpv/Copyright" "$pkgdir/usr/share/licenses/$pkgname/mpv-Copyright"
 }

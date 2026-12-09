@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The mpv engine. Lapin Media Player starts its own `mpv` (never touches the
-//! system's settings: it reads `~/.config/dev.lapinux.MediaPlayer/mpv/` only)
-//! and talks to it over mpv's JSON IPC socket. mpv stays a separate program,
-//! so its licence never mixes with ours and a crash in a codec cannot take the
-//! window down.
+//! The music engine. Music, radio and the video fallback play through libmpv in
+//! this process (see `video::audio_subscription`), so no separate `mpv` program
+//! runs. libmpv reads `~/.config/dev.lapinux.MediaPlayer/mpv/` only, never the
+//! user's own mpv settings. This file holds the commands and events both engines
+//! share.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::PathBuf;
 
-use cosmic::iced::{Subscription, stream};
+use cosmic::iced::Subscription;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
 /// What a track of the playing file carries.
@@ -162,79 +159,6 @@ pub fn config_dir() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("dev.lapinux.MediaPlayer")
 }
 
-/// The IPC socket. mpv does not check who connects, so the folder is the only
-/// protection: `XDG_RUNTIME_DIR` is private to the user; without it, a folder
-/// made just for this process with mode 0700 (never the shared temp folder itself).
-fn socket_path() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_dir()) {
-        return Some(dir.join(format!("lapin-ux-media-player-{}.sock", std::process::id())));
-    }
-    // Never delete or use a predictable path in the shared temp folder.
-    private_folder(&std::env::temp_dir()).map(|dir| dir.join("mpv.sock"))
-}
-
-/// A new folder with mode 0700 inside `base`, or nothing. `create` fails if the
-/// name already exists (even as a link someone else planted), so a folder we get
-/// back is new, ours and private.
-fn private_folder(base: &Path) -> Option<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-    (0..16u32).find_map(|attempt| {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos())
-            .unwrap_or(attempt);
-        let dir = base.join(format!("lapin-ux-media-player-{}-{:08x}", std::process::id(), nanos ^ attempt.wrapping_mul(0x9e37_79b9)));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir).ok().map(|()| dir)
-    })
-}
-
-/// Properties the window follows: (observe id, name).
-const OBSERVED: &[&str] = &[
-    "pause", "time-pos", "duration", "volume", "mute", "speed", "media-title", "metadata", "vid",
-    "audio-device-list", "audio-device",
-    // the statistics (info::STATS)
-    "file-format", "video-codec", "video-params/w", "video-params/h", "container-fps", "video-bitrate", "frame-drop-count",
-    "decoder-frame-drop-count", "hwdec-current", "audio-codec-name", "audio-params/samplerate", "audio-params/channel-count", "audio-bitrate",
-];
-
-/// Whether the window follows this property.
-#[cfg(test)]
-pub(crate) fn observes(name: &str) -> bool {
-    OBSERVED.contains(&name)
-}
-
-/// One line from mpv's socket, as events. Pure, so it is tested without mpv.
-pub fn parse_line(line: &str) -> Vec<Event> {
-    let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
-    // A reply to a command: only refusals of commands that carried an id matter.
-    if v.get("event").is_none() {
-        let err = v.get("error").and_then(Value::as_str).unwrap_or("success");
-        return match v.get("request_id").and_then(Value::as_u64) {
-            Some(id) if err != "success" => vec![Event::Rejected { id, why: err.to_string() }],
-            Some(SHOT_ID) => vec![Event::ShotSaved],
-            _ => Vec::new(),
-        };
-    }
-    match v.get("event").and_then(Value::as_str) {
-        Some("start-file") => vec![Event::Started],
-        Some("property-change") => {
-            let name = v.get("name").and_then(Value::as_str).unwrap_or("");
-            let data = v.get("data").cloned().unwrap_or(Value::Null);
-            property(name, &data)
-        }
-        Some("file-loaded") => vec![Event::Loaded],
-        Some("end-file") => match v.get("reason").and_then(Value::as_str) {
-            Some("eof") => vec![Event::Ended { error: None }],
-            Some("error") => {
-                let why = v.get("file_error").and_then(Value::as_str).unwrap_or("it could not be played");
-                vec![Event::Ended { error: Some(why.to_string()) }]
-            }
-            _ => Vec::new(), // stop, quit, redirect: we asked for it
-        },
-        _ => Vec::new(),
-    }
-}
-
 pub(crate) fn property(name: &str, data: &Value) -> Vec<Event> {
     let num = data.as_f64();
     match name {
@@ -283,98 +207,9 @@ pub(crate) fn property(name: &str, data: &Value) -> Vec<Event> {
     }
 }
 
-/// The command line mpv is started with.
-pub fn args(socket: &Path) -> Vec<String> {
-    let conf = config_dir().join("mpv");
-    vec![
-        "--idle=yes".into(),
-        "--no-terminal".into(),
-        // Our own folder, so the user's ~/.config/mpv is neither read nor changed.
-        format!("--config-dir={}", conf.display()),
-        format!("--input-ipc-server={}", socket.display()),
-        "--force-window=no".into(),
-        "--audio-display=no".into(),
-        "--keep-open=no".into(),
-        "--gapless-audio=yes".into(),
-        "--title=Lapin Media Player".into(),
-        "--wayland-app-id=dev.lapinux.MediaPlayer.Video".into(),
-    ]
-}
-
+/// The music engine: libmpv runs in this process on its own thread.
 pub fn subscription() -> Subscription<Event> {
-    Subscription::run_with("lapin-ux-media-player-mpv", |_| {
-        stream::channel(64, |mut out: futures::channel::mpsc::Sender<Event>| async move {
-            use futures::SinkExt;
-            let Some(socket) = socket_path() else {
-                let why = "The player engine could not make a private folder to work in.".to_string();
-                let _ = out.send(Event::Failed(why)).await;
-                std::future::pending::<()>().await;
-                return;
-            };
-            let _ = std::fs::remove_file(&socket);
-            let _ = std::fs::create_dir_all(config_dir().join("mpv"));
-            let child = tokio::process::Command::new("mpv").args(args(&socket)).kill_on_drop(true).spawn();
-            let mut child = match child {
-                Ok(c) => c,
-                Err(e) => {
-                    let why = if e.kind() == std::io::ErrorKind::NotFound {
-                        "The player engine (mpv) is not installed.".to_string()
-                    } else {
-                        format!("The player engine could not start: {e}")
-                    };
-                    let _ = out.send(Event::Failed(why)).await;
-                    std::future::pending::<()>().await;
-                    return;
-                }
-            };
-            let mut stream = None;
-            for _ in 0..60 {
-                if let Ok(s) = UnixStream::connect(&socket).await {
-                    stream = Some(s);
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            let Some(stream) = stream else {
-                // mpv started but never opened its socket: stop it now rather than at exit.
-                let _ = child.kill().await;
-                let _ = std::fs::remove_file(&socket);
-                let _ = out.send(Event::Failed("The player engine did not answer.".into())).await;
-                std::future::pending::<()>().await;
-                return;
-            };
-            let (read, mut write) = stream.into_split();
-            let (tx, mut rx) = mpsc::unbounded_channel::<(Vec<Value>, Option<u64>)>();
-            for (i, name) in OBSERVED.iter().enumerate() {
-                let _ = tx.send((vec![json!("observe_property"), json!(i + 1), json!(name)], None));
-            }
-            let _ = out.send(Event::Ready(Engine { tx })).await;
-            let mut lines = BufReader::new(read).lines();
-            loop {
-                tokio::select! {
-                    cmd = rx.recv() => {
-                        let Some(cmd) = cmd else { break };
-                        let mut body = json!({ "command": cmd.0 });
-                        if let Some(id) = cmd.1 { body["request_id"] = json!(id); }
-                        let mut text = body.to_string();
-                        text.push('\n');
-                        if write.write_all(text.as_bytes()).await.is_err() { break; }
-                    }
-                    line = lines.next_line() => match line {
-                        Ok(Some(line)) => for e in parse_line(&line) { let _ = out.send(e).await; },
-                        _ => break,
-                    },
-                }
-            }
-            let _ = out.send(Event::Failed("The player engine stopped.".into())).await;
-            let _ = child.kill().await;
-            let _ = std::fs::remove_file(&socket);
-            if socket.file_name().is_some_and(|n| n == "mpv.sock") {
-                let _ = std::fs::remove_dir(socket.parent().unwrap_or(Path::new("/nonexistent")));
-            }
-            std::future::pending::<()>().await;
-        })
-    })
+    crate::video::audio_subscription()
 }
 
 #[cfg(test)]
@@ -382,83 +217,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn refused_seek_is_reported() {
-        let e = parse_line(r#"{"request_id":9001,"error":"property unavailable"}"#);
-        assert!(matches!(e.as_slice(), [Event::Rejected { id: 9001, .. }]));
-        assert!(parse_line(r#"{"request_id":9001,"error":"success","data":null}"#).is_empty());
-        assert!(parse_line(r#"{"error":"success"}"#).is_empty());
-        let e = parse_line(r#"{"event":"start-file","playlist_entry_id":2}"#);
-        assert!(matches!(e.as_slice(), [Event::Started]));
-    }
-
-    #[test]
     fn reads_properties() {
-        let e = parse_line(r#"{"event":"property-change","id":1,"name":"pause","data":true}"#);
-        assert!(matches!(e.as_slice(), [Event::Pause(true)]));
-        let e = parse_line(r#"{"event":"property-change","id":2,"name":"time-pos","data":12.5}"#);
-        assert!(matches!(e.as_slice(), [Event::Time(t)] if (*t - 12.5).abs() < 1e-9));
+        assert!(matches!(property("pause", &json!(true)).as_slice(), [Event::Pause(true)]));
+        assert!(matches!(property("time-pos", &json!(12.5)).as_slice(), [Event::Time(t)] if (*t - 12.5).abs() < 1e-9));
         // No data: the file closed, the position is back at the start.
-        let e = parse_line(r#"{"event":"property-change","id":2,"name":"time-pos"}"#);
-        assert!(matches!(e.as_slice(), [Event::Time(t)] if *t == 0.0));
+        assert!(matches!(property("time-pos", &Value::Null).as_slice(), [Event::Time(t)] if *t == 0.0));
+        assert!(property("no-such-property", &json!(1)).is_empty());
     }
 
     #[test]
     fn tags_in_any_case_and_station_title() {
-        let e = parse_line(r#"{"event":"property-change","name":"metadata","data":{"ARTIST":"A","album":"B","icy-title":"A - Song"}}"#);
+        let e = property("metadata", &json!({"ARTIST": "A", "album": "B", "icy-title": "A - Song"}));
         assert!(matches!(&e[0], Event::Artist(a) if a == "A"));
         assert!(matches!(&e[1], Event::Album(a) if a == "B"));
         assert!(matches!(&e[2], Event::StreamTitle(a) if a == "A - Song"));
-        let e = parse_line(r#"{"event":"property-change","name":"metadata","data":null}"#);
+        let e = property("metadata", &Value::Null);
         assert!(matches!(&e[2], Event::StreamTitle(a) if a.is_empty()));
     }
 
     #[test]
-    fn end_of_file() {
-        let e = parse_line(r#"{"event":"end-file","reason":"eof"}"#);
-        assert!(matches!(e.as_slice(), [Event::Ended { error: None }]));
-        let e = parse_line(r#"{"event":"end-file","reason":"error","file_error":"loading failed"}"#);
-        assert!(matches!(e.as_slice(), [Event::Ended { error: Some(m) }] if m == "loading failed"));
-        // A stop we asked for must not move on to the next track.
-        assert!(parse_line(r#"{"event":"end-file","reason":"stop"}"#).is_empty());
-    }
-
-    #[test]
-    fn video_track_and_junk() {
-        let e = parse_line(r#"{"event":"property-change","name":"vid","data":1}"#);
-        assert!(matches!(e.as_slice(), [Event::HasVideo(true)]));
-        let e = parse_line(r#"{"event":"property-change","name":"vid","data":false}"#);
-        assert!(matches!(e.as_slice(), [Event::HasVideo(false)]));
-        assert!(parse_line("not json").is_empty());
-        assert!(parse_line(r#"{"error":"success"}"#).is_empty());
-    }
-
-    #[test]
-    fn never_uses_the_users_mpv_folder() {
-        let a = args(Path::new("/run/x.sock"));
-        assert!(a.iter().any(|s| s.starts_with("--config-dir=") && s.contains("dev.lapinux.MediaPlayer")));
+    fn video_track() {
+        assert!(matches!(property("vid", &json!(1)).as_slice(), [Event::HasVideo(true)]));
+        assert!(matches!(property("vid", &json!(false)).as_slice(), [Event::HasVideo(false)]));
     }
 
     #[test]
     fn output_devices() {
-        let line = r#"{"event":"property-change","id":9,"name":"audio-device-list","data":[{"name":"auto","description":"Autoselect device"},{"name":"pipewire/alsa_output.x","description":"Speakers"}]}"#;
-        match parse_line(line).as_slice() {
+        let list = json!([{"name": "auto", "description": "Autoselect device"}, {"name": "pipewire/alsa_output.x", "description": "Speakers"}]);
+        match property("audio-device-list", &list).as_slice() {
             [Event::Devices(d)] => {
                 assert_eq!(d.len(), 2);
                 assert_eq!(d[1], ("pipewire/alsa_output.x".to_string(), "Speakers".to_string()));
             }
             other => panic!("unexpected {other:?}"),
         }
-        assert!(matches!(parse_line(r#"{"event":"property-change","name":"audio-device","data":"auto"}"#).as_slice(), [Event::Device(d)] if d == "auto"));
-    }
-
-    #[test]
-    fn socket_folder_is_new_and_private_or_nothing() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = private_folder(&std::env::temp_dir()).expect("a folder in the temp folder");
-        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
-        // Nothing can be made inside a folder that is not there.
-        assert_eq!(private_folder(&dir.join("missing")), None);
-        std::fs::remove_dir(&dir).unwrap();
+        assert!(matches!(property("audio-device", &json!("auto")).as_slice(), [Event::Device(d)] if d == "auto"));
     }
 }
