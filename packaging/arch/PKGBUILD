@@ -111,6 +111,7 @@ package() {
     cd "$_src"
     install -Dm755 "$srcdir/target/release/lapin-ux-media-player" "$pkgdir/usr/bin/lapin-ux-media-player"
     install -Dm644 -t "$pkgdir/usr/share/applications" data/dev.lapinux.MediaPlayer.desktop
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg
     # Default for audio and video, read by Lapin UX sessions only
     install -Dm644 -t "$pkgdir/usr/share/applications" data/lapinux-mimeapps.list
     install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md CREDITS.md
