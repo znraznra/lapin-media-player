@@ -36,6 +36,10 @@ Opening one leaves full screen so it stays in sight; the mini player stays as it
 
 With songs selected, the selection bar is a footer at the bottom of the window, just above the status bar.
 
+A click on a track row picks that row alone and selects nothing. Each list that has several songs has a Select button in its header. Select mode starts with it, or with Ctrl-click, Shift-click or Edit > Select all. In select mode a row gets a check mark when chosen, a click toggles it, Shift-click takes the rows from the last pick to this one, and the selection footer shows. Done leaves select mode and clears the selection. Play next, Play later and Add to queue end select mode. A right click on a row opens the Track menu at the pointer for the selection. A right click on a row outside the selection selects only that row first. The menu has Play and Add to queue, and Add to favourites or Remove from favourites. Tags and cover art and Show in Explorer appear only for one local file, and Remove from playlist appears only when a playlist is open. The pointer's place is tracked across the whole window, so the menu opens beside it on every page.
+
+A right click on a card (an album, artist, genre, year, composer or folder) opens the Card menu for the songs behind it: Open, Play, Add to queue and Add to playlist. A right click on a song card in Listen Now opens the Track menu for that song. A right click on a station, in Radio or under Favourite stations in Listen Now, opens the Station menu: Play, Add or Remove from favourites, Edit station, Move up and Move down (only where the whole list is shown), and Delete station. On Made for You, a right click on Play the most played or Play this mix opens the Card menu for that list.
+
 ## Properties, statistics and tags
 
 All three are in `info.rs`. They act on the one selected item, or on what's playing when nothing is selected.
@@ -55,3 +59,5 @@ Limits: custom tag frames and extended file attributes may be dropped by a save,
 - Titles, artists, albums and the other tags above are read from the files with `ffprobe` (time-limited, four at a time) and cached in `tags.json` by path, size and modified time. Album pictures come from `cover`, `folder` or `front` images in the album folder, or from a picture inside the file via `ffmpeg`, scaled to 256 px and cached in `covers/`. A scan that was replaced by a newer one is ignored.
 
 
+
+Delete: Move to Trash, in the Track menu and the selection footer, moves the selected files on this computer to the Trash (Trash/files, with a note in Trash/info, so they can be put back). A file on another drive goes to that drive's own Trash folder, as the desktop's trash spec sets out (`.Trash/<your id>` or `.Trash-<your id>` at the top of the drive). It asks first in the footer, and stations are never touched. The file is then gone from the library, playlists, favourites and the queue. Remove from playlist shows in the footer on an open playlist, and Remove from favourites on a selection that has favourites. Files are moved, never erased, and the Trash note's date is in UTC.

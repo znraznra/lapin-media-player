@@ -532,10 +532,11 @@ impl App {
                 .push(button::icon(crate::icons::get("go-up-symbolic")).name("Move station up").on_press_maybe((i > 0).then_some(on(Msg::Move(i, true)))))
                 .push(button::icon(crate::icons::get("go-down-symbolic")).name("Move station down").on_press_maybe((i < last).then_some(on(Msg::Move(i, false)))));
         }
-        line.push(button::icon(crate::icons::get(if s.favourite { "starred-symbolic" } else { "non-starred-symbolic" })).name(if s.favourite { "Remove from favourites" } else { "Add to favourites" }).on_press(on(Msg::Favourite(i))))
+        let line = line
+            .push(button::icon(crate::icons::get(if s.favourite { "starred-symbolic" } else { "non-starred-symbolic" })).name(if s.favourite { "Remove from favourites" } else { "Add to favourites" }).on_press(on(Msg::Favourite(i))))
             .push(button::icon(crate::icons::get("document-edit-symbolic")).name("Edit station").on_press(on(Msg::Edit(i))))
-            .push(button::icon(crate::icons::get("edit-delete-symbolic")).name("Delete station").on_press(on(Msg::Delete(i))))
-            .into()
+            .push(button::icon(crate::icons::get("edit-delete-symbolic")).name("Delete station").on_press(on(Msg::Delete(i))));
+        cosmic::widget::mouse_area(line).on_right_press(Message::StationMenu(i, movable)).into()
     }
 
     /// The directory search and its results.
