@@ -807,7 +807,8 @@ impl App {
             n => format!("{n} items selected"),
         };
         if self.confirm_trash {
-            let local = songs.iter().filter(|s| crate::is_local(s)).count();
+            // a file listed twice (a playlist can hold it twice) is one file to move
+            let local = songs.iter().filter(|s| crate::is_local(s)).map(|s| s.target.as_str()).collect::<std::collections::HashSet<_>>().len();
             let question = format!("Move {} to the Trash? You can put them back from the Trash folder. Playlists and favourites forget them.", pages::plural(local, "file"));
             let bar = row::with_capacity(3)
                 .spacing(8)

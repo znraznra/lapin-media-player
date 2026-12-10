@@ -110,8 +110,10 @@ fn check_private(path: &Path, uid: u32) -> Result<(), String> {
     if meta.uid() != uid {
         return Err(format!("{} belongs to another user", path.display()));
     }
-    if meta.mode() & 0o022 != 0 {
-        return Err(format!("{} can be written by other users", path.display()));
+    // nobody but the user may read or write it: a moved file keeps its own mode
+    // and sits inside this folder, so the folder must be closed too
+    if meta.mode() & 0o077 != 0 {
+        return Err(format!("{} can be read or written by other users", path.display()));
     }
     Ok(())
 }
@@ -150,12 +152,39 @@ fn move_into(trash: &Path, info_path: &str, file: &Path, now: u64) -> Result<(),
             let _ = std::fs::remove_file(&note);
             continue;
         }
-        let moved = out.write_all(body.as_bytes()).and_then(|()| std::fs::rename(file, &target));
-        if let Err(e) = moved {
+        if let Err(e) = out.write_all(body.as_bytes()) {
             let _ = std::fs::remove_file(&note);
             return Err(e.to_string());
         }
-        return Ok(());
+        drop(out);
+        // a hard link refuses to replace a name that appeared since the check above;
+        // a rename would replace it. Filesystems without hard links fall back to rename.
+        match std::fs::hard_link(file, &target) {
+            Ok(()) => {
+                if let Err(e) = std::fs::remove_file(file) {
+                    // the file must not be in two places: undo the new name
+                    let _ = std::fs::remove_file(&target);
+                    let _ = std::fs::remove_file(&note);
+                    return Err(e.to_string());
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = std::fs::remove_file(&note);
+                continue;
+            }
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported) => {
+                if let Err(e) = std::fs::rename(file, &target) {
+                    let _ = std::fs::remove_file(&note);
+                    return Err(e.to_string());
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&note);
+                return Err(e.to_string());
+            }
+        }
     }
     unreachable!("the loop returns once a name is free")
 }
