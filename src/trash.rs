@@ -94,7 +94,11 @@ fn make_private(path: &Path, uid: u32, recursive: bool) -> Result<(), String> {
     let mut builder = std::fs::DirBuilder::new();
     builder.mode(0o700);
     match builder.create(path) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            // best effort: a drive that ignores modes keeps its own
+            let _ = std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+            Ok(())
+        }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => check_private(path, uid),
         Err(e) => Err(e.to_string()),
     }
@@ -110,10 +114,10 @@ fn check_private(path: &Path, uid: u32) -> Result<(), String> {
     if meta.uid() != uid {
         return Err(format!("{} belongs to another user", path.display()));
     }
-    // nobody but the user may read or write it: a moved file keeps its own mode
-    // and sits inside this folder, so the folder must be closed too
-    if meta.mode() & 0o077 != 0 {
-        return Err(format!("{} can be read or written by other users", path.display()));
+    // others must not be able to write it. Read access is not refused: FAT, vfat
+    // and exFAT drives report 0755 for every folder, whatever is asked of them.
+    if meta.mode() & 0o022 != 0 {
+        return Err(format!("{} can be written by other users", path.display()));
     }
     Ok(())
 }
