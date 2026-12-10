@@ -25,7 +25,7 @@ impl Popup {
         match self {
             Popup::Ask => Size::new(480.0, 190.0),
             Popup::Add => Size::new(380.0, 420.0),
-            Popup::Info => Size::new(640.0, 560.0),
+            Popup::Info => Size::new(680.0, 600.0),
             Popup::Stats => info::STATS_WINDOW_SIZE,
         }
     }

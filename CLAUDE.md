@@ -66,4 +66,6 @@ is not pitched as a copy of any other operating system.
 <!-- claude-reflect: learned rules (saved from the band; edit freely) -->
 ## Learned rules
 - Lapin Media Player must allow only one running instance at a time.
+- Always position context menus beside the cursor when they are invoked.
+- Build Lapin Media Player with iced instead of libcosmic; this deliberately overrides the CLAUDE.md libcosmic rule and the Wayland-specific video path.
 <!-- end claude-reflect -->

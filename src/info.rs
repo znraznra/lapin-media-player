@@ -255,6 +255,26 @@ impl Field {
             Field::Disc => "Disc number",
         }
     }
+
+    /// Why this value can't be saved, or None. A blank value is fine, except
+    /// for the title. A year starts with four digits; a track or disc is a
+    /// number, optionally followed by a total, such as 3 or 3/12.
+    fn problem(self, value: &str) -> Option<&'static str> {
+        let v = value.trim();
+        if v.is_empty() {
+            return (self == Field::Title).then_some("A title is needed.");
+        }
+        let digits = |p: &str| !p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit());
+        match self {
+            Field::Date if !(v.len() >= 4 && v.is_char_boundary(4) && digits(&v[..4])) => Some("Start with a 4-digit year, such as 2019."),
+            Field::Track | Field::Disc => {
+                let mut parts = v.splitn(2, '/');
+                let ok = parts.next().is_some_and(digits) && parts.next().is_none_or(|t| digits(t.trim()));
+                (!ok).then_some("Use a number, such as 3 or 3/12.")
+            }
+            _ => None,
+        }
+    }
 }
 
 pub type Fields = [String; 9];
@@ -717,6 +737,10 @@ impl App {
         }
         let Some(Panel::Tags(editor)) = &self.panel else { return Task::none() };
         let Some(original) = &editor.original else { return Task::none() };
+        if Field::ALL.iter().enumerate().any(|(n, f)| f.problem(&editor.fields[n]).is_some()) {
+            self.notice = Some("Fix the fields marked in red first.".to_string());
+            return Task::none();
+        }
         let changes: Vec<(Field, String)> =
             Field::ALL.into_iter().enumerate().filter(|(i, _)| editor.fields[*i].trim() != original[*i].trim()).map(|(i, f)| (f, editor.fields[i].trim().to_string())).collect();
         let picture = editor.picture.trim();
@@ -829,20 +853,28 @@ impl App {
                 if editor.original.is_none() {
                     lines = lines.push(reading());
                 } else {
-                    let mut i = 0;
-                    if COVERS.contains(&extension(&editor.path).as_str()) {
-                        lines = lines.push(self.cover_line(editor));
-                        i += 1;
-                    }
-                    for (n, field) in Field::ALL.into_iter().enumerate() {
-                        let input = text_input::text_input("", &editor.fields[n]).on_input(move |v| Message::Info(Msg::Field(field, v))).width(Length::Fill);
-                        lines = lines.push(line(i, field.label().to_string(), input.into()));
-                        i += 1;
-                    }
+                    lines = lines.push(self.tag_form(editor));
                 }
-                let ready = editor.original.is_some() && !self.saving;
-                footer = row::with_capacity(3)
+                let problems = Field::ALL.iter().enumerate().filter(|(n, f)| f.problem(&editor.fields[*n]).is_some()).count();
+                let changed = editor.remove
+                    || !editor.picture.trim().is_empty()
+                    || editor.original.as_ref().is_some_and(|o| o.iter().zip(&editor.fields).any(|(a, b)| a.trim() != b.trim()));
+                let status = if editor.original.is_none() {
+                    String::new()
+                } else if self.saving {
+                    "Saving...".to_string()
+                } else if problems > 0 {
+                    "Fix the fields marked in red.".to_string()
+                } else if changed {
+                    "Unsaved changes".to_string()
+                } else {
+                    "No changes".to_string()
+                };
+                let ready = editor.original.is_some() && !self.saving && problems == 0;
+                footer = row::with_capacity(4)
                     .spacing(8)
+                    .align_y(Alignment::Center)
+                    .push(palette::caption(status))
                     .push(widget::Space::new().width(Length::Fill))
                     .push(palette::plain("Cancel").on_press(Message::Info(Msg::PropertiesTab)))
                     .push(palette::primary(if self.saving { "Saving..." } else { "Save" }).on_press_maybe(ready.then_some(Message::Info(Msg::Save))));
@@ -852,52 +884,100 @@ impl App {
         column::with_capacity(3).spacing(10).padding([12, 16]).push(tabs).push(lines).push(footer).into()
     }
 
-    /// The tag editor's first line: the cover as it will be, and the buttons
-    /// that change it.
-    fn cover_line<'a>(&self, editor: &'a Editor) -> Element<'a, Message> {
-        const TILE: f32 = 64.0;
+    /// The tag editor's body, as the approved prototype lays it out: the cover
+    /// on the left with its buttons under it, and the fields on the right in
+    /// two columns, each with its label above and any problem below.
+    fn tag_form<'a>(&self, editor: &'a Editor) -> Element<'a, Message> {
+        let with_cover = COVERS.contains(&extension(&editor.path).as_str());
+        let cell = move |n: usize| -> Element<'a, Message> {
+            let field = Field::ALL[n];
+            let input = text_input::text_input("", &editor.fields[n]).on_input(move |v| Message::Info(Msg::Field(field, v))).width(Length::Fill);
+            let mut col = column::with_capacity(3).spacing(4).width(Length::Fill).push(text::body(field.label()).class(cosmic::theme::Text::Color(palette::dim()))).push(input);
+            if let Some(why) = field.problem(&editor.fields[n]) {
+                col = col.push(text::body(why).size(12).class(cosmic::theme::Text::Color(cosmic::iced::Color::from_rgb(1.0, 0.45, 0.45))));
+            }
+            col.into()
+        };
+        // Title and album take a full row; the rest pair up in order.
+        let mut grid = column::with_capacity(8).spacing(12).width(Length::Fill);
+        let mut pending: Option<usize> = None;
+        for n in 0..Field::ALL.len() {
+            if matches!(Field::ALL[n], Field::Title | Field::Album) {
+                if let Some(p) = pending.take() {
+                    grid = grid.push(cell(p));
+                }
+                grid = grid.push(cell(n));
+            } else if let Some(p) = pending.take() {
+                grid = grid.push(row::with_capacity(2).spacing(14).push(cell(p)).push(cell(n)));
+            } else {
+                pending = Some(n);
+            }
+        }
+        if let Some(p) = pending {
+            grid = grid.push(cell(p));
+        }
+        let grid = container(lapin_ux_ui::a11y::group("Tags", grid)).width(Length::Fill);
+        let mut form = row::with_capacity(2).spacing(20).padding([14, 16]);
+        if with_cover {
+            form = form.push(self.cover_column(editor));
+        }
+        form.push(grid).into()
+    }
+
+    /// The cover as it will be, and the buttons that change it, in a column
+    /// 170 pixels wide.
+    fn cover_column<'a>(&self, editor: &'a Editor) -> Element<'a, Message> {
+        const SIDE: f32 = 170.0;
         let placeholder = |seed: &str, label: &'static str| -> Element<'static, Message> {
-            container(text::body(label).size(11)).center(Length::Fixed(TILE)).class(palette::cover(seed, 4.0)).into()
+            container(text::body(label).size(11)).center(Length::Fixed(SIDE)).class(palette::cover(seed, 6.0)).into()
         };
         let picked = editor.picture.trim();
         let in_folder = editor.path.parent().filter(|_| self.settings.show_covers).and_then(|d| self.covers.get(d)).cloned();
         let tile: Element<'static, Message> = if editor.remove {
             placeholder("", "No cover")
         } else if !picked.is_empty() && Path::new(picked).is_file() {
-            widget::image(widget::image::Handle::from_path(picked)).width(Length::Fixed(TILE)).height(Length::Fixed(TILE)).border_radius([4.0; 4]).into()
+            widget::image(widget::image::Handle::from_path(picked)).width(Length::Fixed(SIDE)).height(Length::Fixed(SIDE)).border_radius([6.0; 4]).into()
         } else if let Some(handle) = in_folder {
-            widget::image(handle).width(Length::Fixed(TILE)).height(Length::Fixed(TILE)).border_radius([4.0; 4]).into()
+            widget::image(handle).width(Length::Fixed(SIDE)).height(Length::Fixed(SIDE)).border_radius([6.0; 4]).into()
         } else {
-            placeholder(&editor.item.title, "Cover")
+            placeholder(&editor.item.title, "Preview unavailable")
         };
         let tile = lapin_ux_ui::a11y::hidden(tile);
 
-        let mut buttons = row::with_capacity(2).spacing(8).align_y(Alignment::Center);
-        let mut side = column::with_capacity(3).spacing(6);
+        let mut side = column::with_capacity(6).spacing(8).width(Length::Fixed(SIDE)).push(tile);
         if editor.remove {
-            side = side.push(text::body("The cover picture will be removed."));
-            buttons = buttons.push(palette::plain("Keep it").on_press(Message::Info(Msg::RemoveCover(false))));
+            side = side.push(palette::plain("Keep it").width(Length::Fill).on_press(Message::Info(Msg::RemoveCover(false))));
+            side = side.push(palette::caption("The cover picture will be removed."));
         } else {
-            buttons = buttons
-                .push(palette::plain("Set cover...").on_press(Message::Info(Msg::ChooseCover)))
-                .push(palette::plain("Remove").on_press(Message::Info(Msg::RemoveCover(true))));
+            side = side.push(palette::plain("Change cover...").width(Length::Fill).on_press(Message::Info(Msg::ChooseCover)));
+            side = side.push(palette::plain("Remove cover").width(Length::Fill).on_press(Message::Info(Msg::RemoveCover(true))));
         }
-        side = side.push(buttons);
         if editor.typing && !editor.remove {
             side = side.push(text_input::text_input("Picture file", &editor.picture).on_input(|v| Message::Info(Msg::Picture(v))).width(Length::Fill));
         }
         side = side.push(palette::caption("A picture file in the same folder is still shown instead of the one inside the file."));
-        container(row::with_capacity(2).spacing(12).align_y(Alignment::Center).push(tile).push(side.width(Length::Fill)))
-            .padding([8, 14])
-            .width(Length::Fill)
-            .class(palette::stripe(true))
-            .into()
+        side.into()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tag_values_are_checked_before_saving() {
+        assert_eq!(Field::Title.problem("  "), Some("A title is needed."));
+        assert_eq!(Field::Artist.problem(""), None);
+        assert_eq!(Field::Date.problem("2019"), None);
+        assert_eq!(Field::Date.problem("2019-06-01"), None);
+        assert!(Field::Date.problem("19").is_some());
+        assert!(Field::Date.problem("ábcd").is_some());
+        assert_eq!(Field::Track.problem("3/12"), None);
+        assert_eq!(Field::Disc.problem("1"), None);
+        assert!(Field::Track.problem("3/").is_some());
+        assert!(Field::Track.problem("three").is_some());
+        assert!(Field::Disc.problem("1/2/3").is_some());
+    }
     use serde_json::json;
 
     #[test]
