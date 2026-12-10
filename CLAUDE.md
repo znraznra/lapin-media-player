@@ -59,3 +59,10 @@ is not pitched as a copy of any other operating system.
 - `shellcheck -S warning -s bash -e SC2034,SC2154,SC2164 packaging/arch/PKGBUILD`
 - A local build uses your machine's `makepkg` flags, so never publish one.
 - Video on real hardware can't be checked by a build. List what to retest.
+
+<!-- claude-reflect: learned rules (saved from the band; edit freely) -->
+## Learned rules
+- Lapin Media Player must allow only one running instance at a time.
+- Always position context menus beside the cursor when they are invoked.
+- Build Lapin Media Player with iced instead of libcosmic; this deliberately overrides the CLAUDE.md libcosmic rule and the Wayland-specific video path.
+<!-- end claude-reflect -->
