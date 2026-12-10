@@ -84,8 +84,15 @@ fn drive_trash_dir(top: &Path, uid: u32) -> Result<PathBuf, String> {
 /// owner-only permissions when it is missing. A folder that another user owns,
 /// that is a link, or that others can write to is refused.
 fn make_private(path: &Path, uid: u32, recursive: bool) -> Result<(), String> {
+    // only the parents may be missing; the folder itself is always checked,
+    // even when it already exists (a recursive create would accept it silently)
+    if let Some(parent) = path.parent().filter(|p| recursive && !p.as_os_str().is_empty()) {
+        let mut parents = std::fs::DirBuilder::new();
+        parents.mode(0o700).recursive(true);
+        parents.create(parent).map_err(|e| e.to_string())?;
+    }
     let mut builder = std::fs::DirBuilder::new();
-    builder.mode(0o700).recursive(recursive);
+    builder.mode(0o700);
     match builder.create(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => check_private(path, uid),
