@@ -17,6 +17,10 @@ This package ships `/usr/share/applications/mimeapps.list`, the shared defaults 
 
 The player's desktop entry lists every audio and video type in the shared MIME database, plus the shipped defaults, so a ticked type always resolves to this player. Apply in File types writes the ticked types to the real file, and the symlink keeps pointing at it. That file is in a system folder, so Apply asks for an administrator password through `pkexec`, which runs a fixed `/bin/sh` script that writes the new file in place. If the file already says what is ticked, nothing is asked for. A cancelled or refused request changes nothing. Apply also sets each ticked type to this player in the user's own `~/.config/mimeapps.list`, and in COSMIC's `lapinux:cosmic-mimeapps.list` when that file exists, since COSMIC's file manager reads it first. Only the ticked types change, and nothing is asked for. Unticked types are left as they are. Those files are in the user's home folder, so this needs no `items()` entry; removing the package removes only the shared file.
 
+## File icons
+
+The package installs a file icon for each audio, video and subtitle MIME type it knows, in `/usr/share/icons/hicolor/scalable/mimetypes/`. The file is named after the MIME type with `/` replaced by `-` (`audio/mpeg` is `audio-mpeg.svg`), which is how desktops look up file icons, so a file shows the icon for its type whether or not this player is the default for it. Each icon carries one extension of its type as its label, such as `MP3` or `MKV`; extensions that share a MIME type, such as `.mp4` and `.m4v`, share its icon. Subtitle icons (`text-x-ssa.svg` and the rest) are installed too, but File types does not yet offer subtitle types, so they show for those files only once it does. The source SVGs are in `data/icons/hicolor/scalable/mimetypes/`. Icon themes that have their own icon for a type take precedence over these files.
+
 
 ## Coexistence
 

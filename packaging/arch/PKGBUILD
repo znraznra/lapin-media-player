@@ -165,6 +165,8 @@ package() {
     # Hidden from menus: gives the fallback video window the same taskbar icon
     install -Dm644 -t "$pkgdir/usr/share/applications" data/dev.lapinux.MediaPlayer.Video.desktop
     install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg
+    # File icons, one per MIME type, named as the desktop looks them up (audio/mpeg is audio-mpeg.svg)
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/mimetypes" data/icons/hicolor/scalable/mimetypes/*.svg
     # Default audio and video apps for every desktop (lowest priority: the user's own mimeapps.list wins)
     install -Dm644 -t "$pkgdir/usr/share/applications" data/mimeapps.list
     # libmpv for the player alone, in its own folder
