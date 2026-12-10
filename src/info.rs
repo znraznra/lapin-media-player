@@ -409,11 +409,23 @@ impl Drop for Scratch {
     }
 }
 
+/// Whether the file has another name (a hard link). Windows files are not
+/// checked this way, so they are never refused for it.
+#[cfg(unix)]
+fn hard_linked(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink() > 1
+}
+
+#[cfg(not(unix))]
+fn hard_linked(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// Writes the changed tags and the cover. The new file is made beside the old
 /// one and replaces it only after the sound, the tags and the pictures have been
 /// checked, so a failure leaves the file as it was.
 pub fn write_tags(path: &Path, changes: &[(Field, String)], cover: &Cover) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
     let unchanged = "The file was left as it was.";
     let gone = || "The file is no longer there.".to_string();
     let real = std::fs::canonicalize(path).map_err(|_| gone())?;
@@ -425,7 +437,7 @@ pub fn write_tags(path: &Path, changes: &[(Field, String)], cover: &Cover) -> Re
         return Err("The file is read only.".to_string());
     }
     // replacing it would break the link between the two names
-    if before.nlink() > 1 {
+    if hard_linked(&before) {
         return Err("The file also exists under another name (a hard link), so it was not changed.".to_string());
     }
     let ext = extension(&real);

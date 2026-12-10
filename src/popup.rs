@@ -91,6 +91,7 @@ impl App {
                         minimizable: false,
                         // it draws its own title bar, as the player does
                         decorations: false,
+                        #[cfg(unix)]
                         platform_specific: cosmic::iced::window::settings::PlatformSpecific { application_id: APP_ID.into(), ..Default::default() },
                         ..Default::default()
                     });

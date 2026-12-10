@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc as std_mpsc};
 use std::time::Duration;
 
+#[cfg(unix)]
 use cosmic::iced::platform_specific::shell::subsurface_widget::SubsurfaceBuffer;
 use cosmic::iced::{Subscription, stream};
 use libmpv2_sys as ffi;
@@ -37,7 +38,20 @@ pub enum Picture {
     /// Plain pixels, already scaled to the size the window asked for.
     Image(cosmic::widget::image::Handle),
     /// A graphics-card buffer, shown on a surface of its own in full screen.
+    /// Linux only: the graphics-card route does not exist on Windows.
+    #[cfg(unix)]
     Surface(SubsurfaceBuffer),
+}
+
+impl Picture {
+    /// True for a graphics-card picture, which only the Linux route makes.
+    pub fn is_surface(&self) -> bool {
+        match self {
+            Picture::Image(_) => false,
+            #[cfg(unix)]
+            Picture::Surface(_) => true,
+        }
+    }
 }
 
 /// What the video engine sends to the window.
@@ -603,6 +617,22 @@ unsafe extern "C" fn wake_cb(d: *mut c_void) {
     let _ = tx.send(Msg::Wake);
 }
 
+/// Appends one engine message to `mpv.log` in the player's config folder. The file
+/// is started again once it passes 1 MiB, so it cannot grow without limit.
+fn engine_log(prefix: &str, level: &str, text: &str) {
+    use std::io::Write;
+    let path = crate::engine::config_dir().join("mpv.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "[{level}] {prefix}: {text}");
+    }
+}
+
 fn error_text(code: c_int) -> String {
     // SAFETY: mpv_error_string returns a static C string.
     unsafe { CStr::from_ptr(ffi::mpv_error_string(code)) }.to_string_lossy().into_owned()
@@ -665,8 +695,10 @@ impl Player {
                 opts.extend([
                     ("gapless-audio", "yes".into()),
                     ("title", "Lapin Media Player".into()),
-                    ("wayland-app-id", "dev.lapinux.MediaPlayer.Video".into()),
                 ]);
+                // Only Wayland windows have an app ID; mpv refuses the option elsewhere.
+                #[cfg(unix)]
+                opts.push(("wayland-app-id", "dev.lapinux.MediaPlayer.Video".into()));
             } else {
                 opts.push(("vo", "libmpv".into()));
             }
@@ -679,6 +711,8 @@ impl Player {
                 // An option an older libmpv does not know is not a reason to give up.
                 ffi::mpv_set_option_string(h, k.as_ptr(), v.as_ptr());
             }
+            // The engine's messages go to the engine log, so a file that will not open says why.
+            ffi::mpv_request_log_messages(h, c"info".as_ptr());
             let rc = ffi::mpv_initialize(h);
             if rc < 0 {
                 ffi::mpv_terminate_destroy(h);
@@ -768,9 +802,16 @@ impl Player {
                     self.file_open = false;
                     // SAFETY: END_FILE events carry an mpv_event_end_file.
                     let end = unsafe { &*(ev.data as *const ffi::mpv_event_end_file) };
+                    engine_log("player", "end", &format!("reason {}, error {}", end.reason, error_text(end.error)));
                     if let Some(e) = end_event(end.reason, || error_text(end.error)) {
                         let _ = out.out.send(Out::Event(e));
                     }
+                }
+                ffi::mpv_event_id_MPV_EVENT_LOG_MESSAGE => {
+                    // SAFETY: LOG_MESSAGE events carry an mpv_event_log_message.
+                    let m = unsafe { &*(ev.data as *const ffi::mpv_event_log_message) };
+                    let text = |p: *const c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+                    engine_log(&text(m.prefix), &text(m.level), text(m.text).trim_end());
                 }
                 ffi::mpv_event_id_MPV_EVENT_PROPERTY_CHANGE => {
                     // SAFETY: PROPERTY_CHANGE events carry an mpv_event_property.
@@ -845,6 +886,7 @@ impl Player {
             return;
         }
         let picture = match &mut self.card {
+            #[cfg(unix)]
             Some(card) if self.on_screen => card.screen(self.rc, size).map(Picture::Surface),
             Some(card) => card.copy(self.rc, size, &mut self.buf).then(|| image(size, &mut self.buf)),
             None => software_picture(self.rc, size, &mut self.buf).then(|| image(size, &mut self.buf)),

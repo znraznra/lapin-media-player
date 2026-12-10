@@ -18,8 +18,12 @@ This package ships `/usr/share/applications/mimeapps.list`, the shared defaults 
 The player's desktop entry lists every audio and video type in the shared MIME database, plus the shipped defaults, so a ticked type always resolves to this player. Apply in File types writes the ticked types to the real file, and the symlink keeps pointing at it. That file is in a system folder, so Apply asks for an administrator password through `pkexec`, which runs a fixed `/bin/sh` script that writes the new file in place. If the file already says what is ticked, nothing is asked for. A cancelled or refused request changes nothing. Apply also sets each ticked type to this player in the user's own `~/.config/mimeapps.list`, and in COSMIC's `lapinux:cosmic-mimeapps.list` when that file exists, since COSMIC's file manager reads it first. Only the ticked types change, and nothing is asked for. Unticked types are left as they are. Those files are in the user's home folder, so this needs no `items()` entry; removing the package removes only the shared file.
 
 
+## Windows file types
+
+On Windows, Apply in File types registers the player with Windows for the ticked types. It writes one ProgID per type under the person's `HKEY_CURRENT_USER\Software\Classes` (its command and its icon), adds the player to each ticked ending's `OpenWithProgids`, and lists the player under `HKEY_CURRENT_USER\Software\RegisteredApplications` so it appears in Settings > Apps > Default apps. Unticked types are removed again. The icons are written to `%LOCALAPPDATA%\lapin-media-player\icons`. Windows keeps the final choice of default app, so the person still picks the player there. The icons are made from the Linux set by `packaging/windows/make-file-icons.sh`.
+
 ## Coexistence
 
-The player writes only its own `dev.lapinux.MediaPlayer` folder, plus the File types defaults described above, which are the only changes it makes to the person's `mimeapps.list` files. Nothing is added to `items()` in Lapin UX's `tools/lapin-ux-uninstall`. It replaces no COSMIC package, so nothing goes in `LAPIN_PKGS` or `STOCK` there. Uninstalling never deletes the library data folder.
+The player writes only its own `dev.lapinux.MediaPlayer` folder, plus the File types defaults described above, which are the only changes it makes to the person's `mimeapps.list` files. On Windows it also writes the registry keys listed under "Windows file types". Nothing is added to `items()` in Lapin UX's `tools/lapin-ux-uninstall`. It replaces no COSMIC package, so nothing goes in `LAPIN_PKGS` or `STOCK` there. Uninstalling never deletes the library data folder.
 
 

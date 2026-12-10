@@ -1,0 +1,20 @@
+[package]
+name = "cosmic-shim"
+description = "Windows stand-in for the libcosmic API the player uses, on upstream iced"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+# The player's code says `cosmic::...` on every platform. Cargo gives this crate
+# that name on Windows only; libcosmic is used everywhere else.
+[lib]
+name = "cosmic"
+
+[dependencies]
+iced = { version = "=0.14.0", default-features = false, features = ["advanced", "image", "lazy", "svg", "tiny-skia", "wgpu", "tokio", "web-colors"] }
+rfd = { version = "0.16.0", default-features = false }
+url = "2.5.8"
+iced_core = "=0.14.0"
+iced_runtime = "=0.14.0"
+num-traits = "0.2"

@@ -13,7 +13,9 @@
 //! keeps those limits until the window gets there, and then sets the usual
 //! ones again.
 
-use cosmic::iced::core::event::{self, Event};
+#[cfg(unix)]
+use cosmic::iced::core::event;
+use cosmic::iced::core::event::Event;
 use cosmic::iced::core::layout::{self, Layout};
 use cosmic::iced::core::widget::{Tree, Widget};
 use cosmic::iced::core::{Clipboard, Element, Length, Rectangle, Shell, Size, mouse, renderer};
@@ -66,8 +68,20 @@ impl<Message: Clone, Theme, Renderer: renderer::Renderer> Widget<Message, Theme,
         let Some(size) = self.target else { return };
         // libcosmic sends this to every window on every update and applies a
         // requested size straight after.
-        if matches!(event, Event::PlatformSpecific(event::PlatformSpecific::Wayland(event::wayland::Event::RequestResize))) {
+        // Only Wayland sends this request. On Windows the app resizes the
+        // window itself (`ToggleMini`), so the sizer confirms on its next update.
+        #[cfg(unix)]
+        let resize = matches!(event, Event::PlatformSpecific(event::PlatformSpecific::Wayland(event::wayland::Event::RequestResize)));
+        #[cfg(not(unix))]
+        let resize = {
+            let _ = event;
+            true
+        };
+        if resize {
+            #[cfg(unix)]
             clipboard.request_logical_window_size(size.width, size.height);
+            #[cfg(not(unix))]
+            let _ = clipboard;
             self.target = None;
             shell.publish((self.done)(size));
         }

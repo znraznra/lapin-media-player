@@ -37,11 +37,21 @@ macro_rules! path_of {
 }
 
 /// Matches an extension in either case, since the portal's globs are exact.
+#[cfg(unix)]
 fn with_extensions(mut f: FileFilter, exts: &[&str]) -> FileFilter {
     for e in exts {
         // every letter in both cases, as in the portal's own `*.[iI][cC][oO]` example
         let pattern: String = e.chars().map(|c| if c.is_ascii_alphabetic() { format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()) } else { c.to_string() }).collect();
         f = f.glob(&format!("*.{pattern}"));
+    }
+    f
+}
+
+/// Windows dialogs take bare extensions and match them without regard to case.
+#[cfg(windows)]
+fn with_extensions(mut f: FileFilter, exts: &[&str]) -> FileFilter {
+    for e in exts {
+        f = f.extension(*e);
     }
     f
 }

@@ -47,6 +47,7 @@ pub(super) enum Choice {
     ShotFormat,
     DoubleClick,
     Wheel,
+    Scaling,
 }
 
 /// An on or off setting that does not need the library read again.
@@ -63,7 +64,7 @@ pub(super) enum Flag {
 #[derive(Debug, Clone)]
 pub(super) enum Msg {
     Page(SettingsPage),
-    Cycle(Choice),
+    Pick(Choice, usize),
     Flip(Flag),
     /// A picture colour, and down (-1), up (1) or the usual value (0).
     Colour(usize, i8),
@@ -151,25 +152,54 @@ fn setting<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message>
 }
 
 fn toggle<'a>(label: &'static str, on: bool, msg: Message) -> Element<'a, Message> {
-    setting(widget::toggler(on).label(label.to_string()).font(cosmic::font::semibold()).width(Length::Fill).on_toggle(move |_| msg.clone()))
-}
-
-fn choice<'a>(label: &'static str, value: &str, which: Choice) -> Element<'a, Message> {
-    pick(label, value.to_string(), Message::Pref(Msg::Cycle(which)))
-}
-
-/// A setting that goes round a list of values each time it is pressed.
-fn pick<'a>(label: &'static str, value: String, msg: Message) -> Element<'a, Message> {
-    let value = row::with_capacity(2).spacing(6).align_y(Alignment::Center).push(text::body(value)).push(crate::icons::icon("pan-down-symbolic", 12));
+    // The label is set like the other setting names, so every row shares one text size.
     setting(
         row::with_capacity(2)
             .spacing(16)
             .align_y(Alignment::Center)
             .push(crate::palette::strong(label).width(Length::Fill))
-            .push(button::custom(value).padding([4, 8]).class(crate::palette::field()).name(label).on_press(msg)),
+            .push(widget::toggler(on).on_toggle(move |_| msg.clone())),
     )
 }
 
+fn choice<'a>(label: &'static str, value: &str, which: Choice) -> Element<'a, Message> {
+    // A drop-down list: the value shows, and the list opens when it is pressed.
+    let items = choice_items(which);
+    let at = items.iter().position(|item| item == value);
+    setting(
+        row::with_capacity(2)
+            .spacing(16)
+            .align_y(Alignment::Center)
+            .push(crate::palette::strong(label).width(Length::Fill))
+            .push(widget::dropdown(items, at, move |i| Message::Pref(Msg::Pick(which, i))).width(Length::Fixed(200.0))),
+    )
+}
+
+/// The labels a choice offers, in the order `choose` takes them.
+fn choice_items(which: Choice) -> Vec<String> {
+    match which {
+        Choice::ReplayGain => names(&settings::REPLAYGAIN),
+        Choice::Speed => settings::SPEEDS.iter().map(|&v| video::speed_label(f64::from(v) / 100.0)).collect(),
+        Choice::Channels => names(&settings::CHANNELS),
+        Choice::Aspect => names(&video::ASPECTS),
+        Choice::Encoding => names(&video::ENCODINGS),
+        Choice::Cache => names(&settings::CACHES),
+        Choice::ShotFormat => names(&settings::SHOT_FORMATS),
+        Choice::DoubleClick => settings::DOUBLE_CLICKS.iter().map(|s| s.to_string()).collect(),
+        Choice::Wheel => settings::WHEELS.iter().map(|s| s.to_string()).collect(),
+        Choice::Scaling => video::SCALINGS.iter().map(|s| s.0.to_string()).collect(),
+    }
+}
+
+/// The names of a table of (name, value) pairs.
+fn names(list: &[(&str, &str)]) -> Vec<String> {
+    list.iter().map(|(name, _)| name.to_string()).collect()
+}
+
+/// The name at `i` in a table of (name, value) pairs.
+fn name_at(list: &[(&str, &str)], i: usize) -> Option<String> {
+    list.get(i).map(|(name, _)| name.to_string())
+}
 /// A value with buttons to lower it, raise it and put it back.
 fn step_row<'a>(label: &'static str, value: String, msg: impl Fn(i8) -> Msg) -> Element<'a, Message> {
     let lower = label.to_lowercase();
@@ -413,26 +443,63 @@ impl App {
         self.do_action(action)
     }
 
-    fn cycle(&mut self, which: Choice) {
+    /// Sets a choice to the option at `i`, as the drop-down list chose it.
+    fn choose(&mut self, which: Choice, i: usize) {
         match which {
-            Choice::ReplayGain => self.change_settings(|s| s.replaygain = next_of(&settings::REPLAYGAIN, &s.replaygain)),
-            Choice::Speed => {
-                self.change_settings(|s| {
-                    let at = settings::SPEEDS.iter().position(|v| *v == s.speed_percent);
-                    s.speed_percent = settings::SPEEDS[at.map_or(0, |i| (i + 1) % settings::SPEEDS.len())];
-                });
-                self.start_speed();
+            Choice::ReplayGain => {
+                if let Some(name) = name_at(&settings::REPLAYGAIN, i) {
+                    self.change_settings(|s| s.replaygain = name);
+                }
             }
-            Choice::Channels => self.change_settings(|s| s.channels = next_of(&settings::CHANNELS, &s.channels)),
-            Choice::Aspect => self.change_settings(|s| s.aspect = next_of(&video::ASPECTS, &s.aspect)),
-            Choice::Encoding => self.change_settings(|s| s.encoding = next_of(&video::ENCODINGS, &s.encoding)),
-            Choice::Cache => self.change_settings(|s| s.cache = next_of(&settings::CACHES, &s.cache)),
-            Choice::ShotFormat => self.change_settings(|s| s.shot_format = next_of(&settings::SHOT_FORMATS, &s.shot_format)),
-            Choice::DoubleClick => self.change_settings(|s| s.double_click = settings::next_name(&settings::DOUBLE_CLICKS, &s.double_click).to_string()),
-            Choice::Wheel => self.change_settings(|s| s.wheel = settings::next_name(&settings::WHEELS, &s.wheel).to_string()),
+            Choice::Speed => {
+                if let Some(&percent) = settings::SPEEDS.get(i) {
+                    self.change_settings(|s| s.speed_percent = percent);
+                    self.start_speed();
+                }
+            }
+            Choice::Channels => {
+                if let Some(name) = name_at(&settings::CHANNELS, i) {
+                    self.change_settings(|s| s.channels = name);
+                }
+            }
+            Choice::Aspect => {
+                if let Some(name) = name_at(&video::ASPECTS, i) {
+                    self.change_settings(|s| s.aspect = name);
+                }
+            }
+            Choice::Encoding => {
+                if let Some(name) = name_at(&video::ENCODINGS, i) {
+                    self.change_settings(|s| s.encoding = name);
+                }
+            }
+            Choice::Cache => {
+                if let Some(name) = name_at(&settings::CACHES, i) {
+                    self.change_settings(|s| s.cache = name);
+                }
+            }
+            Choice::ShotFormat => {
+                if let Some(name) = name_at(&settings::SHOT_FORMATS, i) {
+                    self.change_settings(|s| s.shot_format = name);
+                }
+            }
+            Choice::DoubleClick => {
+                if let Some(name) = settings::DOUBLE_CLICKS.get(i) {
+                    self.change_settings(|s| s.double_click = name.to_string());
+                }
+            }
+            Choice::Wheel => {
+                if let Some(name) = settings::WHEELS.get(i) {
+                    self.change_settings(|s| s.wheel = name.to_string());
+                }
+            }
+            Choice::Scaling => {
+                if let Some(name) = video::SCALINGS.get(i).map(|s| s.0.to_string()) {
+                    self.change_settings(|s| s.scaling = name);
+                    self.apply_picture_settings();
+                }
+            }
         }
     }
-
     /// Saves the Advanced page's lines and sends the engines the new ones.
     fn set_advanced(&mut self, list: Vec<String>) {
         let before = advanced::options(&self.settings.advanced);
@@ -480,7 +547,7 @@ impl App {
                 self.prefs.page = page;
                 self.prefs.capturing = None;
             }
-            Msg::Cycle(which) => self.cycle(which),
+            Msg::Pick(which, i) => self.choose(which, i),
             Msg::Flip(flag) => {
                 if flag == Flag::Gapless {
                     // a song handed over ahead of time would still follow without a gap
@@ -720,7 +787,7 @@ impl App {
             toggle("Send video straight to the screen (experimental)", s.direct_video, Message::Toggle(Switch::DirectVideo)),
             note("Needs the graphics card switch above. Turn it off if video looks wrong. While it works, Video scaling has no effect."),
             toggle("Smooth interlaced video", s.deinterlace, Message::Toggle(Switch::Deinterlace)),
-            pick("Video scaling", video::SCALINGS[video::scaling_index(&s.scaling)].0.to_string(), Message::CycleScaling),
+            choice("Video scaling", video::SCALINGS[video::scaling_index(&s.scaling)].0, Choice::Scaling),
             choice("Picture shape", video::ASPECTS[settings::index_of(&video::ASPECTS, &s.aspect)].0, Choice::Aspect),
             heading("Colour"),
         ];
@@ -815,7 +882,13 @@ impl App {
         let switches = self.prefs.formats.iter().fold(column::with_capacity(total).spacing(6), |col, f| {
             let on = chosen.contains(&f.mime);
             let mime = f.mime.clone();
-            col.push(setting(widget::toggler(on).label(f.label()).width(Length::Fill).on_toggle(move |v| Message::Pref(Msg::Format(mime.clone(), v)))))
+            col.push(setting(
+                row::with_capacity(2)
+                    .spacing(16)
+                    .align_y(Alignment::Center)
+                    .push(crate::palette::strong(f.label()).width(Length::Fill))
+                    .push(widget::toggler(on).on_toggle(move |v| Message::Pref(Msg::Format(mime.clone(), v)))),
+            ))
         });
         out.push(lapin_ux_ui::a11y::group("File types", switches));
         out
