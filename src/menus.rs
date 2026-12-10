@@ -22,10 +22,19 @@ pub(super) enum MenuId {
     Video,
     /// Opened by a right-click on a track row, so it is not in the bar.
     Track,
+    /// Opened by a right-click on a card, for the songs behind it.
+    Card,
+    /// Opened by a right-click on a station.
+    Station,
 }
 
 impl MenuId {
     const BAR: [MenuId; 8] = [MenuId::File, MenuId::Edit, MenuId::Media, MenuId::View, MenuId::Controls, MenuId::Playlist, MenuId::Window, MenuId::Help];
+
+    /// The menus a right-click opens, which are not in the bar.
+    fn is_context(self) -> bool {
+        matches!(self, MenuId::Video | MenuId::Track | MenuId::Card | MenuId::Station)
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -39,6 +48,8 @@ impl MenuId {
             MenuId::Help => "Help",
             MenuId::Video => "Video",
             MenuId::Track => "Track",
+            MenuId::Card => "Card",
+            MenuId::Station => "Station",
         }
     }
 
@@ -53,7 +64,7 @@ impl MenuId {
             MenuId::Playlist => 72.0,
             MenuId::Window => 74.0,
             MenuId::Controls => 78.0,
-            MenuId::Video | MenuId::Track => 0.0,
+            MenuId::Video | MenuId::Track | MenuId::Card | MenuId::Station => 0.0,
         }
     }
 }
@@ -395,6 +406,8 @@ impl App {
                 list
             }
             MenuId::Track => self.track_menu_entries(),
+            MenuId::Card => self.card_menu_entries(),
+            MenuId::Station => self.station_menu_entries(),
         }
     }
 
@@ -404,6 +417,15 @@ impl App {
         use Entry::Line;
         let songs = self.chosen_songs();
         let mut groups: Vec<Vec<Entry>> = vec![vec![item("Play", Message::PlaySelection), item("Add to queue", Message::PlayLater)]];
+        if !songs.is_empty() {
+            let targets: Vec<String> = songs.iter().map(|s| s.target.clone()).collect();
+            let all = songs.iter().all(|s| self.favourites.contains(&s.target));
+            groups.push(vec![if all {
+                item("Remove from favourites", Message::SetFavourites(targets, false))
+            } else {
+                item("Add to favourites", Message::SetFavourites(targets, true))
+            }]);
+        }
         if let [song] = songs.as_slice() {
             let mut one = Vec::new();
             if self.can_edit_tags() {
@@ -419,13 +441,69 @@ impl App {
         if matches!(self.pages.last(), Some(pages::Page::Playlist(_))) {
             groups.push(vec![item("Remove from playlist", Message::RemoveSelected)]);
         }
+        // a station is not a file, so only files on this computer can go to the Trash
+        if songs.iter().any(crate::is_local) {
+            groups.push(vec![item("Move to Trash...", Message::AskTrash)]);
+        }
         // a line between the groups, and none at the ends
         groups.into_iter().enumerate().flat_map(|(n, group)| (n > 0).then_some(Line).into_iter().chain(group)).collect()
     }
 
-    /// The Track menu, placed where the row was right-clicked.
-    pub(super) fn track_menu_layer(&self) -> Option<Element<'_, Message>> {
-        let menu = self.menu.filter(|m| m.id == MenuId::Track)?;
+    /// The entries of a card's menu: its page, if it has one, and the songs behind it.
+    fn card_menu_entries(&self) -> Vec<Entry> {
+        use Entry::Line;
+        let mut out = Vec::new();
+        if let Some(page) = self.card_page.clone() {
+            out.push(item("Open", Message::Open(page)));
+            out.push(Line);
+        }
+        out.push(item("Play", Message::PlaySelection));
+        out.push(item("Add to queue", Message::PlayLater));
+        out.push(item("Add to playlist", Message::AddToPlaylist(self.chosen_songs())));
+        out
+    }
+
+    /// The entries of a station's menu. Moving a station is offered only where
+    /// the whole list is shown, as it is on the page itself.
+    fn station_menu_entries(&self) -> Vec<Entry> {
+        use Entry::Line;
+        let Some((i, movable)) = self.station_menu else { return Vec::new() };
+        let Some(s) = self.stations.get(i) else { return Vec::new() };
+        let last = self.stations.len().saturating_sub(1);
+        let mut out = vec![item("Play", Message::PlayStation(i)), Line];
+        let fav = if s.favourite { "Remove from favourites" } else { "Add to favourites" };
+        out.push(item(fav, Message::Radio(crate::radio_page::Msg::Favourite(i))));
+        out.push(item("Edit station", Message::Radio(crate::radio_page::Msg::Edit(i))));
+        if movable {
+            if i > 0 {
+                out.push(item("Move up", Message::Radio(crate::radio_page::Msg::Move(i, true))));
+            }
+            if i < last {
+                out.push(item("Move down", Message::Radio(crate::radio_page::Msg::Move(i, false))));
+            }
+        }
+        out.push(Line);
+        out.push(item("Delete station", Message::Radio(crate::radio_page::Msg::Delete(i))));
+        out
+    }
+
+    /// Opens the Card menu for these songs. The songs become the selection, so
+    /// Play, Add to queue and Add to playlist act on them.
+    pub(super) fn open_card_menu(&mut self, songs: Vec<Song>, page: Option<pages::Page>) {
+        if songs.is_empty() {
+            return;
+        }
+        self.selection = Some(songs);
+        self.anchor = None;
+        self.card_page = page;
+        self.menu_at = self.pointer;
+        self.bar_menu = None;
+        self.menu = Some(Menu { id: MenuId::Card, sub: None });
+    }
+
+    /// The right-click menu for a track, card or station, placed where the pointer was.
+    pub(super) fn context_menu_layer(&self) -> Option<Element<'_, Message>> {
+        let menu = self.menu.filter(|m| m.id.is_context() && m.id != MenuId::Video)?;
         let (left, top, bottom) = place(self.menu_at, self.window_size);
         let mut placed = container(self.menu_panel(menu)).width(Length::Fill).height(Length::Fill);
         placed = match bottom {
@@ -435,28 +513,46 @@ impl App {
         Some(cosmic::iced::widget::stack![backdrop(), placed].width(Length::Fill).height(Length::Fill).into())
     }
 
-    /// Chooses rows the way file managers do: a click picks one, Ctrl adds or
-    /// removes one, and Shift takes everything from the anchor to here.
+    /// Chooses rows the way file managers do. Outside select mode a click only
+    /// picks the row. In select mode, or with Ctrl or Shift held, a click
+    /// toggles the row, and Shift takes everything from the anchor to here.
     pub(super) fn choose_row(&mut self, items: &[Item], i: usize) {
         let song = song_of(&items[i]);
         let anchor = self.anchor.as_ref().and_then(|a| items.iter().position(|it| &it.target == a));
-        if self.modifiers.control() {
-            let mut songs = self.selection.clone().unwrap_or_default();
-            match songs.iter().position(|s| s.target == song.target) {
-                Some(p) => {
-                    songs.remove(p);
-                }
-                None => songs.push(song),
-            }
-            self.selection = (!songs.is_empty()).then_some(songs);
-        } else if let (true, Some(a)) = (self.modifiers.shift(), anchor) {
+        let shift = self.modifiers.shift();
+        if !(self.select_mode || self.modifiers.control() || shift) {
+            self.selection = None;
+            self.anchor = Some(items[i].target.clone());
+            return;
+        }
+        self.select_mode = true;
+        if let (true, Some(a)) = (shift, anchor) {
             let (lo, hi) = (a.min(i), a.max(i));
             self.selection = Some(items[lo..=hi].iter().map(song_of).collect());
             return;
-        } else {
-            self.selection = Some(vec![song]);
         }
+        let mut songs = self.selection.clone().unwrap_or_default();
+        match songs.iter().position(|s| s.target == song.target) {
+            Some(p) => {
+                songs.remove(p);
+            }
+            None => songs.push(song),
+        }
+        self.selection = (!songs.is_empty()).then_some(songs);
         self.anchor = Some(items[i].target.clone());
+    }
+
+    /// Ends select mode and drops the selection.
+    pub(super) fn end_selection(&mut self) {
+        self.select_mode = false;
+        self.confirm_trash = false;
+        self.selection = None;
+    }
+
+    /// The Select button of a list, which starts or ends select mode.
+    pub(super) fn select_button(&self) -> Element<'_, Message> {
+        let label = if self.select_mode { "Done" } else { "Select" };
+        crate::palette::plain(label).name(label).on_press(Message::ToggleSelect).into()
     }
 
     fn transport_entries(&self) -> Vec<Entry> {
@@ -646,7 +742,7 @@ impl App {
         // Always a stack, so that opening a menu does not reset the page under
         // it, such as how far it is scrolled.
         let mut layers = cosmic::iced::widget::stack![below];
-        if let Some(menu) = self.menu.filter(|m| !matches!(m.id, MenuId::Video | MenuId::Track)) {
+        if let Some(menu) = self.menu.filter(|m| !m.id.is_context()) {
             let placed = container(self.menu_panel(menu)).padding([0.0, 0.0, 8.0, menu_left(menu.id)]).width(Length::Fill).height(Length::Fill);
             layers = layers.push(backdrop()).push(placed);
         }
@@ -683,19 +779,46 @@ impl App {
     /// "N items selected", with what can be done with them, at the foot of
     /// the window over the status bar.
     pub(super) fn selection_bar(&self) -> Option<Element<'_, Message>> {
-        let songs = self.selection.as_ref()?;
+        if !self.select_mode {
+            return None;
+        }
+        let songs = self.selection.clone().unwrap_or_default();
+        let any = !songs.is_empty();
         let count = match songs.len() {
+            0 => "No items selected".to_string(),
             1 => "1 item selected".to_string(),
             n => format!("{n} items selected"),
         };
-        let bar = row::with_capacity(5)
+        if self.confirm_trash {
+            let local = songs.iter().filter(|s| crate::is_local(s)).count();
+            let question = format!("Move {} to the Trash? You can put them back from the Trash folder. Playlists and favourites forget them.", pages::plural(local, "file"));
+            let bar = row::with_capacity(3)
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(text::body(question).width(Length::Fill))
+                .push(crate::palette::plain("Keep").on_press(Message::CancelTrash))
+                .push(button::destructive("Move to Trash").on_press(Message::TrashSelected));
+            return Some(lapin_ux_ui::a11y::group("Selection", container(bar).padding([4, 16]).width(Length::Fill)));
+        }
+        let favourites: Vec<String> = songs.iter().filter(|s| self.favourites.contains(&s.target)).map(|s| s.target.clone()).collect();
+        let local = songs.iter().any(crate::is_local);
+        let mut bar = row::with_capacity(8)
             .spacing(8)
             .align_y(Alignment::Center)
             .push(text::body(count).width(Length::Fill))
-            .push(crate::palette::plain("Play next").on_press(Message::PlayNext))
-            .push(crate::palette::plain("Play later").on_press(Message::PlayLater))
-            .push(crate::palette::plain("Add to playlist").on_press(Message::AddToPlaylist(songs.clone())))
-            .push(button::text("Clear selection").on_press(Message::ClearSelection));
+            .push(crate::palette::plain("Play next").on_press_maybe(any.then_some(Message::PlayNext)))
+            .push(crate::palette::plain("Play later").on_press_maybe(any.then_some(Message::PlayLater)))
+            .push(crate::palette::plain("Add to playlist").on_press_maybe(any.then_some(Message::AddToPlaylist(songs.clone()))));
+        if matches!(self.pages.last(), Some(pages::Page::Playlist(_))) {
+            bar = bar.push(crate::palette::plain("Remove from playlist").on_press_maybe(any.then_some(Message::RemoveSelected)));
+        }
+        if !favourites.is_empty() {
+            bar = bar.push(crate::palette::plain("Remove from favourites").on_press(Message::SetFavourites(favourites, false)));
+        }
+        if local {
+            bar = bar.push(crate::palette::plain("Move to Trash...").on_press(Message::AskTrash));
+        }
+        let bar = bar.push(button::text("Clear selection").on_press_maybe(any.then_some(Message::ClearSelection)));
         Some(lapin_ux_ui::a11y::group("Selection", container(bar).padding([4, 16]).width(Length::Fill)))
     }
 }
@@ -791,6 +914,21 @@ mod tests {
         app.pages.clear();
         app.selection = Some(vec![Song { target: "https://radio.example/stream".into(), ..one }]);
         assert!(!labels(app.track_menu_entries()).contains(&"Show in folder".to_string()));
+    }
+
+    #[test]
+    fn a_card_menu_offers_open_only_when_the_card_has_a_page() {
+        let first_label = |entries: Vec<Entry>| match entries.into_iter().next() {
+            Some(Entry::Item { label, .. }) => label,
+            _ => String::new(),
+        };
+        let mut app = app();
+        app.selection = Some(vec![Song { title: "A".into(), artist: "B".into(), target: "/music/a.flac".into(), video: false }]);
+        app.card_page = Some(pages::Page::Genre("Rock".into()));
+        assert_eq!(first_label(app.card_menu_entries()).as_str(), "Open");
+        // a Made for You list has no page of its own
+        app.card_page = None;
+        assert_eq!(first_label(app.card_menu_entries()).as_str(), "Play");
     }
 
     #[test]
