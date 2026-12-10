@@ -148,7 +148,10 @@ enum Failure {
 
 /// Runs curl and returns at most `limit` bytes; a longer answer is a failure.
 async fn curl(args: Vec<String>, limit: u64) -> Result<Vec<u8>, Failure> {
-    let mut child = tokio::process::Command::new("curl")
+    let mut command = tokio::process::Command::new("curl");
+    #[cfg(windows)]
+    command.creation_flags(crate::tags::NO_WINDOW);
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

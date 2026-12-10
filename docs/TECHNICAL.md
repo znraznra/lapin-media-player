@@ -41,4 +41,4 @@ Everything is kept in `~/.config/dev.lapinux.MediaPlayer`.
 
 - The package builds libmpv from mpv 0.42.0 source as a library only (no mpv program, no desktop entry) and installs it in `/usr/lib/lapin-media-player/lib`. The system's `mpv` package is not needed, and it is not required to be absent.
 - `curl` is a package dependency (radio directory and logos).
-- `ffprobe` and `ffmpeg` are used for tags and covers.
+- Tags and lengths are read in-process with `lofty`; `ffprobe` is the fallback for formats `lofty` cannot read, and `ffprobe` and `ffmpeg` are used for the Properties panel and covers.

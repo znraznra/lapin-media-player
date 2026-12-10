@@ -56,7 +56,7 @@ Limits: custom tag frames and extended file attributes may be dropped by a save,
 ## Dialogs, tags and covers
 
 - Open, Open folder, playlists and station import or export use the system file dialogs through the portal (`pick.rs`).
-- Titles, artists, albums and the other tags above are read from the files with `ffprobe` (time-limited, four at a time) and cached in `tags.json` by path, size and modified time. Album pictures come from `cover`, `folder` or `front` images in the album folder, or from a picture inside the file via `ffmpeg`, scaled to 256 px and cached in `covers/`. A scan that was replaced by a newer one is ignored.
+- Titles, artists, albums and the other tags above are read from the files inside the player with `lofty` (no helper program; four at a time). Formats `lofty` cannot read (Matroska, WebM, AVI) fall back to `ffprobe`, time-limited and cached in `tags.json` by path, size and modified time. Album pictures come from `cover`, `folder` or `front` images in the album folder, or from a picture inside the file via `ffmpeg`, scaled to 256 px and cached in `covers/`. A scan that was replaced by a newer one is ignored.
 
 
 

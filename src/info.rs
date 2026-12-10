@@ -389,6 +389,7 @@ fn picture_format(path: &Path) -> Result<&'static str, String> {
 /// A fingerprint of the sound, so that a rewritten file can be compared.
 fn audio_hash(path: &Path) -> Option<String> {
     let mut cmd = Command::new("ffmpeg");
+    crate::tags::hide_window(&mut cmd);
     cmd.args(["-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-i"]).arg(path);
     cmd.args(["-map", "0:a", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-"]);
     let Some((tags::Ran::Done, out)) = tags::run_limited(cmd, WRITE_SECONDS) else { return None };
@@ -469,6 +470,7 @@ pub fn write_tags(path: &Path, changes: &[(Field, String)], cover: &Cover) -> Re
     let temp = Scratch(temp);
 
     let mut cmd = Command::new("ffmpeg");
+    crate::tags::hide_window(&mut cmd);
     cmd.args(["-v", "error", "-y", "-nostdin", "-protocol_whitelist", "file", "-i"]).arg(&real);
     if let Some((format, chosen)) = &picture {
         cmd.args(["-protocol_whitelist", "file", "-f", format, "-i"]).arg(chosen);
