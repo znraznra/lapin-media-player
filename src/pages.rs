@@ -510,7 +510,8 @@ impl App {
             Page::Genre(name) => catalog::group(&self.catalog.genres, name).map(|g| g.tracks.clone()),
             Page::Year(year) => catalog::group(&self.catalog.years, &year.to_string()).map(|g| g.tracks.clone()),
             Page::Composer(name) => catalog::group(&self.catalog.composers, name).map(|g| g.tracks.clone()),
-            Page::Folder(dir) => Some(catalog::folder(&self.tracks, dir).1),
+            // as the folder page's Play does: the songs below it, in subfolders too
+            Page::Folder(dir) => Some(catalog::under(&self.tracks, dir)),
             Page::Playlist(id) => return self.playlists.get(*id).map(|p| p.songs.clone()).unwrap_or_default(),
             Page::RecentlyPlayed => Some(catalog::recently_played(&self.tracks, &self.played)),
             Page::TopPicks => Some(self.top_picks(LONG)),

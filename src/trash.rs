@@ -8,8 +8,12 @@
 //! a file cannot be renamed across drives.
 
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+/// The longest file name kept in the Trash. Most file systems allow 255 bytes;
+/// the space left is for a collision number and `.trashinfo`.
+const MAX_NAME: usize = 200;
 
 /// The Trash folder of the user's data, as the freedesktop trash spec names it.
 fn trash_dir() -> PathBuf {
@@ -22,16 +26,18 @@ pub fn move_to_trash(file: &Path) -> Result<(), String> {
         return Err("the file's place is not known".into());
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let uid = current_uid()?;
+    // a symbolic link is moved itself, so the drive is the link's own, not its target's
+    let file_drive = std::fs::symlink_metadata(file).map_err(|e| e.to_string())?.dev();
     let home = trash_dir();
-    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    make_private(&home, uid, true)?;
     let home_drive = std::fs::metadata(&home).map_err(|e| e.to_string())?.dev();
-    let file_drive = std::fs::metadata(file).map_err(|e| e.to_string())?.dev();
     if file_drive == home_drive {
         return move_into(&home, &encode_path(file), file, now);
     }
     let top = drive_top(file, file_drive);
     let relative = file.strip_prefix(&top).map_err(|_| "the file is not on its drive".to_string())?;
-    let trash = drive_trash_dir(&top)?;
+    let trash = drive_trash_dir(&top, uid)?;
     move_into(&trash, &encode_path(relative), file, now)
 }
 
@@ -49,30 +55,50 @@ fn drive_top(file: &Path, drive: u64) -> PathBuf {
 }
 
 /// The Trash of another drive, as the freedesktop spec sets it out: `.Trash/<uid>`
-/// when the drive's `.Trash` is a sticky folder that is not a link, otherwise
-/// `.Trash-<uid>` at the top of the drive. Both are created if missing.
-fn drive_trash_dir(top: &Path) -> Result<PathBuf, String> {
-    let uid = current_uid()?;
+/// when the drive's `.Trash` is a sticky folder that is not a link and that
+/// folder can be used, otherwise `.Trash-<uid>` at the top of the drive.
+fn drive_trash_dir(top: &Path, uid: u32) -> Result<PathBuf, String> {
     let shared = top.join(".Trash");
     if let Ok(meta) = std::fs::symlink_metadata(&shared) {
         if meta.is_dir() && meta.mode() & 0o1000 != 0 {
             let own = shared.join(uid.to_string());
-            ensure_private_dir(&own)?;
-            return Ok(own);
+            if make_private(&own, uid, false).is_ok() {
+                return Ok(own);
+            }
         }
     }
     let own = top.join(format!(".Trash-{uid}"));
-    ensure_private_dir(&own)?;
+    make_private(&own, uid, false)?;
     Ok(own)
 }
 
-/// Creates a folder only the user can open. An existing one is kept as it is.
-fn ensure_private_dir(path: &Path) -> Result<(), String> {
-    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+/// Makes sure a Trash folder is ours and closed to others, creating it with
+/// owner-only permissions when it is missing. A folder that another user owns,
+/// that is a link, or that others can write to is refused.
+fn make_private(path: &Path, uid: u32, recursive: bool) -> Result<(), String> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700).recursive(recursive);
+    match builder.create(path) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => check_private(path, uid),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Whether an existing folder is a real folder (not a link), owned by the user,
+/// and not writable by other users.
+fn check_private(path: &Path, uid: u32) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_dir() {
+        return Err(format!("{} is not a folder", path.display()));
+    }
+    if meta.uid() != uid {
+        return Err(format!("{} belongs to another user", path.display()));
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Err(format!("{} can be written by other users", path.display()));
+    }
+    Ok(())
 }
 
 /// The user's id, read from the owner of this process's folder under /proc.
@@ -84,10 +110,13 @@ fn current_uid() -> Result<u32, String> {
 /// records as the file's old place: absolute on the home drive, relative to the
 /// drive's top folder on other drives.
 fn move_into(trash: &Path, info_path: &str, file: &Path, now: u64) -> Result<(), String> {
-    let name = file.file_name().ok_or("the file has no name")?.to_string_lossy().into_owned();
+    let uid = current_uid()?;
+    let name = bounded(&file.file_name().ok_or("the file has no name")?.to_string_lossy());
     let files = trash.join("files");
     let info = trash.join("info");
-    std::fs::create_dir_all(&files).and_then(|()| std::fs::create_dir_all(&info)).map_err(|e| e.to_string())?;
+    make_private(trash, uid, true)?;
+    make_private(&files, uid, false)?;
+    make_private(&info, uid, false)?;
     // a name already in the Trash gets a number, as the file manager gives it
     for n in 0.. {
         let candidate = if n == 0 { name.clone() } else { format!("{name}.{n}") };
@@ -100,7 +129,8 @@ fn move_into(trash: &Path, info_path: &str, file: &Path, now: u64) -> Result<(),
             Err(e) => return Err(e.to_string()),
         };
         let target = files.join(&candidate);
-        if target.exists() {
+        // a link left there, even a dangling one, is still a name in use
+        if std::fs::symlink_metadata(&target).is_ok() {
             drop(out);
             let _ = std::fs::remove_file(&note);
             continue;
@@ -113,6 +143,18 @@ fn move_into(trash: &Path, info_path: &str, file: &Path, now: u64) -> Result<(),
         return Ok(());
     }
     unreachable!("the loop returns once a name is free")
+}
+
+/// A file name cut to `MAX_NAME` bytes, at a character boundary.
+fn bounded(name: &str) -> String {
+    if name.len() <= MAX_NAME {
+        return name.to_string();
+    }
+    let mut end = MAX_NAME;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name[..end].to_string()
 }
 
 /// A path as the trash spec writes it: percent-encoded, with `/` kept.
@@ -146,13 +188,17 @@ fn iso_time(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::symlink;
 
     fn scratch(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("lapin-trash-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    fn me() -> u32 {
+        current_uid().unwrap()
     }
 
     #[test]
@@ -189,7 +235,7 @@ mod tests {
         // no shared Trash folder: the drive gets `.Trash-<uid>`
         let plain = root.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
-        let dir = drive_trash_dir(&plain).unwrap();
+        let dir = drive_trash_dir(&plain, me()).unwrap();
         assert_eq!(dir.parent(), Some(plain.as_path()));
         assert!(dir.file_name().unwrap().to_string_lossy().starts_with(".Trash-"));
         assert!(dir.is_dir());
@@ -199,7 +245,7 @@ mod tests {
         let sticky = root.join("sticky");
         std::fs::create_dir_all(sticky.join(".Trash")).unwrap();
         std::fs::set_permissions(sticky.join(".Trash"), std::fs::Permissions::from_mode(0o1777)).unwrap();
-        let inside = drive_trash_dir(&sticky).unwrap();
+        let inside = drive_trash_dir(&sticky, me()).unwrap();
         assert_eq!(inside.parent(), Some(sticky.join(".Trash").as_path()));
         assert!(inside.is_dir());
 
@@ -213,6 +259,49 @@ mod tests {
         assert_eq!(std::fs::read(inside.join("files/song.mp3")).unwrap(), b"three");
         let note = std::fs::read_to_string(inside.join("info/song.mp3.trashinfo")).unwrap();
         assert!(note.contains("Path=music/song.mp3\n"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_linked_or_open_shared_folder_is_not_used() {
+        let root = scratch("refuse");
+        let top = root.join("drive");
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(top.join(".Trash")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::set_permissions(top.join(".Trash"), std::fs::Permissions::from_mode(0o1777)).unwrap();
+        // the user's folder inside the shared one is a link: fall back to `.Trash-<uid>`
+        symlink(&elsewhere, top.join(".Trash").join(me().to_string())).unwrap();
+        let dir = drive_trash_dir(&top, me()).unwrap();
+        assert_eq!(dir, top.join(format!(".Trash-{}", me())));
+        // a folder other users can write to is refused
+        let open = root.join("open");
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(check_private(&open, me()).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn long_names_and_dangling_links_are_handled() {
+        let root = scratch("names");
+        let trash = root.join("Trash");
+        let music = root.join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        // a name at the file system limit still gets a note and a file
+        let long = format!("{}.mp3", "é".repeat(120));
+        let song = music.join(&long);
+        std::fs::write(&song, b"long").unwrap();
+        move_into(&trash, &encode_path(&song), &song, 0).unwrap();
+        assert!(trash.join("files").join(bounded(&long)).exists());
+        // a dangling link where the name would go is not overwritten
+        let plain = music.join("link.mp3");
+        std::fs::write(&plain, b"plain").unwrap();
+        std::fs::create_dir_all(trash.join("files")).unwrap();
+        symlink(root.join("nowhere"), trash.join("files/link.mp3")).unwrap();
+        move_into(&trash, &encode_path(&plain), &plain, 0).unwrap();
+        assert!(trash.join("files/link.mp3.1").exists());
+        assert!(std::fs::symlink_metadata(trash.join("files/link.mp3")).unwrap().file_type().is_symlink());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

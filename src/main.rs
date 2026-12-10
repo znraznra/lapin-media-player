@@ -508,6 +508,8 @@ enum Message {
     /// Star or unstar a song, by file path.
     ToggleFavourite(String),
     Radio(radio_page::Msg),
+    /// Edit a station from a menu: the Radio page holds its form, so it is shown first.
+    EditStation(usize),
     /// The size of the picture area.
     AreaSize(Size),
     /// A window was resized. Narrow windows fold the volume slider away. Only
@@ -586,8 +588,8 @@ struct App {
     menu_at: Point,
     /// The page a card's menu was opened from, for its Open item.
     card_page: Option<pages::Page>,
-    /// The station a station's menu was opened for, and whether the list lets it move.
-    station_menu: Option<(usize, bool)>,
+    /// The address of the station a station's menu was opened for, and whether the list lets it move.
+    station_menu: Option<(bool, String)>,
     /// The whole window's size, to place the Track menu.
     window_size: Size,
     /// Keys held down, for choosing several rows with Ctrl or Shift.
@@ -604,6 +606,9 @@ struct App {
     index: Option<usize>,
     /// The item on an engine or held for one. Clearing the queue leaves it playing.
     playing: Option<Item>,
+    /// The item that was playing was moved to the Trash and plays on to its end.
+    /// This is where the queue goes next: the position of the item after it.
+    detached: Option<usize>,
     /// Station being played, so the star and the stream title can follow it.
     station: Option<usize>,
     show_queue: bool,
@@ -901,6 +906,7 @@ impl App {
         self.playback += 1;
         self.radio.forget();
         self.index = at;
+        self.detached = None;
         self.playing = Some(item.clone());
         // A station keeps its star and stream title whichever way it was reached
         // (queue, next, previous); anything else is not a station.
@@ -949,6 +955,8 @@ impl App {
     /// Drops files that were moved to the Trash from the library, the playlists,
     /// the favourites and the queue.
     fn forget_files(&mut self, gone: &std::collections::HashSet<String>) {
+        // the engine may hold the next song from before the queue changed
+        self.forget_preload();
         let kept: Vec<Track> = self.tracks.iter().filter(|t| !gone.contains(t.path.to_string_lossy().as_ref())).cloned().collect();
         self.set_tracks(kept);
         self.change_playlists(|p| {
@@ -962,10 +970,30 @@ impl App {
         });
         self.favourites.retain(|f| !gone.contains(f));
         self.save_favourites();
-        // the queue keeps what is still there; the file playing now may be gone, and it keeps playing until it ends
-        let playing = self.playing.as_ref().map(|i| i.target.clone());
+        // before[p] is how many entries before position p stay in the queue, so
+        // each position can be followed by its place among the kept entries
+        let mut before = Vec::with_capacity(self.queue.len() + 1);
+        let mut kept_count = 0;
+        for item in &self.queue {
+            before.push(kept_count);
+            if !gone.contains(&item.target) {
+                kept_count += 1;
+            }
+        }
+        before.push(kept_count);
+        let moved = |p: usize| before.get(p).copied().unwrap_or(kept_count);
+        let playing_gone = self.index.is_some_and(|i| self.queue.get(i).is_some_and(|item| gone.contains(&item.target)));
+        match self.index {
+            // the file playing was trashed: it plays on to its end, and the next
+            // item of the queue is the one that follows it
+            Some(i) if playing_gone => self.detached = Some(moved(i)),
+            Some(i) => self.index = Some(moved(i)),
+            None => self.detached = self.detached.map(moved),
+        }
+        if playing_gone {
+            self.index = None;
+        }
         self.queue.retain(|i| !gone.contains(&i.target));
-        self.index = playing.and_then(|t| self.queue.iter().position(|i| i.target == t));
     }
 
     /// The music process has neither started nor failed yet.
@@ -1020,6 +1048,7 @@ impl App {
         self.playback += 1;
         self.radio.forget();
         self.index = None;
+        self.detached = None;
         self.playing = None;
         self.now = Now::default();
         self.video_on = false;
@@ -1087,6 +1116,24 @@ impl App {
     /// `failed` that it could not be played, which never repeats it.
     fn step(&mut self, forward: bool, ended: bool, failed: bool) {
         let n = self.queue.len();
+        if let Some(next) = self.detached.take() {
+            // the song that was playing is gone from the queue; `next` is the first
+            // item that comes after its place, and the one before it goes back
+            if forward {
+                if next < n {
+                    return self.play_index(next);
+                }
+                if n > 0 && (self.repeat == Repeat::All || !ended) {
+                    return self.play_index(0);
+                }
+                return self.finish_playback();
+            }
+            if n > 0 {
+                let prev = if next == 0 { n - 1 } else { next - 1 };
+                return self.play_index(prev);
+            }
+            return self.finish_playback();
+        }
         let Some(i) = self.index else {
             // the queue was cleared while this was playing
             if ended {
@@ -2567,8 +2614,8 @@ impl App {
                 self.open_card_menu(songs, None);
             }
             Message::StationMenu(i, movable) => {
-                if self.stations.get(i).is_some() {
-                    self.station_menu = Some((i, movable));
+                if let Some(s) = self.stations.get(i) {
+                    self.station_menu = Some((movable, s.url.clone()));
                     self.menu_at = self.pointer;
                     self.bar_menu = None;
                     self.menu = Some(Menu { id: MenuId::Station, sub: None });
@@ -2590,13 +2637,7 @@ impl App {
                     m.sub = sub;
                 }
             }
-            Message::CloseMenu => {
-                // outside select mode, a menu's songs were only its own selection
-                if !self.select_mode {
-                    self.selection = None;
-                }
-                self.menu = None;
-            }
+            Message::CloseMenu => self.dismiss_menu(),
             Message::WindowDrag => return self.core.drag(None),
             Message::WindowMinimise => return self.core.minimize(None),
             // the mini player can't be maximised
@@ -2612,7 +2653,12 @@ impl App {
             }
             Message::Choose(chosen) => {
                 self.menu = None;
-                return self.handle(*chosen);
+                let task = self.handle(*chosen);
+                // the action may have opened another menu, which keeps the selection
+                if self.menu.is_none() {
+                    self.dismiss_menu();
+                }
+                return task;
             }
             Message::OpenSource(at) => self.open_source(at),
             Message::PlayRecent(path) => self.play_recent(&path),
@@ -2623,9 +2669,11 @@ impl App {
                 self.selection = (!songs.is_empty()).then_some(songs);
             }
             Message::ToggleSelect => {
-                self.select_mode = !self.select_mode;
-                if !self.select_mode {
-                    self.selection = None;
+                if self.select_mode {
+                    // Done also drops a pending Trash question
+                    self.end_selection();
+                } else {
+                    self.select_mode = true;
                 }
             }
             Message::ClearSelection => self.selection = None,
@@ -2635,7 +2683,9 @@ impl App {
             }
             Message::CancelTrash => self.confirm_trash = false,
             Message::TrashSelected => {
-                let songs: Vec<playlists::Song> = self.selection.clone().unwrap_or_default().into_iter().filter(is_local).collect();
+                // a playlist may hold the same file twice: it is moved once
+                let mut seen = std::collections::HashSet::new();
+                let songs: Vec<playlists::Song> = self.selection.clone().unwrap_or_default().into_iter().filter(|s| is_local(s) && seen.insert(s.target.clone())).collect();
                 self.end_selection();
                 let mut gone = std::collections::HashSet::new();
                 let mut failed = Vec::new();
@@ -3004,7 +3054,12 @@ impl App {
             Message::Tagged(id, t) => {
                 // an empty answer means the reader failed: keep the names from the folders
                 if id == self.scan_id && !t.is_empty() {
-                    self.set_tracks(t);
+                    // a file moved to the Trash after the scan must not come back from its tags
+                    let listed: std::collections::HashSet<&std::path::Path> = self.tracks.iter().map(|x| x.path.as_path()).collect();
+                    let t: Vec<Track> = t.into_iter().filter(|x| listed.contains(x.path.as_path())).collect();
+                    if !t.is_empty() {
+                        self.set_tracks(t);
+                    }
                 }
             }
             Message::Covers(id, found) => {
@@ -3092,6 +3147,10 @@ impl App {
                 self.ask = None;
             }
             Message::Radio(msg) => return self.radio_msg(msg),
+            Message::EditStation(i) => {
+                self.show_section(Section::Radio);
+                return self.radio_msg(radio_page::Msg::Edit(i));
+            }
             Message::SetDevice(name) => {
                 for e in [&self.engine, &self.video].into_iter().flatten() {
                     e.set("audio-device", json!(name));
@@ -3167,6 +3226,7 @@ impl cosmic::Application for App {
             queue: Vec::new(),
             index: None,
             playing: None,
+            detached: None,
             station: None,
             show_queue: false,
             window_width: 1100.0,
@@ -4040,5 +4100,46 @@ mod tests {
     fn network_items_are_marked() {
         assert!(Item::new("a".into(), String::new(), "https://x.example/s".into(), Kind::Audio).stream);
         assert!(!Item::new("a".into(), String::new(), "/home/a/b.mp3".into(), Kind::Audio).stream);
+    }
+
+    fn queued(app: &mut App, names: &[&str], index: Option<usize>) {
+        app.queue = names.iter().map(|n| Item::new(n.to_string(), String::new(), format!("/music/{n}"), Kind::Audio)).collect();
+        app.index = index;
+        app.playing = index.map(|i| app.queue[i].clone());
+    }
+
+    fn gone(names: &[&str]) -> std::collections::HashSet<String> {
+        names.iter().map(|n| format!("/music/{n}")).collect()
+    }
+
+    #[test]
+    fn trashing_the_playing_song_keeps_the_next_one_in_line() {
+        let mut app = app(Vec::new());
+        queued(&mut app, &["a", "b", "c"], Some(0));
+        app.forget_files(&gone(&["a"]));
+        assert_eq!(app.index, None);
+        assert_eq!(app.detached, Some(0));
+        assert_eq!(app.queue.len(), 2);
+        assert_eq!(app.queue[0].target, "/music/b");
+    }
+
+    #[test]
+    fn queue_positions_follow_the_occurrence_not_the_first_match() {
+        let mut app = app(Vec::new());
+        // a second copy of the song that plays is the one that must be followed
+        queued(&mut app, &["a", "x", "b", "x", "c"], Some(3));
+        app.forget_files(&gone(&["a"]));
+        assert_eq!(app.index, Some(2));
+        assert_eq!(app.queue[2].target, "/music/x");
+        assert_eq!(app.queue[2].title, "x");
+    }
+
+    #[test]
+    fn a_pending_preload_is_dropped_when_files_are_trashed() {
+        let mut app = app(Vec::new());
+        queued(&mut app, &["a", "b", "c"], Some(0));
+        app.preloaded = Some((1, "/music/b".into()));
+        app.forget_files(&gone(&["c"]));
+        assert!(app.preloaded.is_none());
     }
 }

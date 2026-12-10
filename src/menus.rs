@@ -467,13 +467,16 @@ impl App {
     /// the whole list is shown, as it is on the page itself.
     fn station_menu_entries(&self) -> Vec<Entry> {
         use Entry::Line;
-        let Some((i, movable)) = self.station_menu else { return Vec::new() };
+        let Some((movable, url)) = self.station_menu.as_ref() else { return Vec::new() };
+        let movable = *movable;
+        // the station is found by its address, so a list that changed under the menu still names this one
+        let Some(i) = self.stations.iter().position(|s| &s.url == url) else { return Vec::new() };
         let Some(s) = self.stations.get(i) else { return Vec::new() };
         let last = self.stations.len().saturating_sub(1);
         let mut out = vec![item("Play", Message::PlayStation(i)), Line];
         let fav = if s.favourite { "Remove from favourites" } else { "Add to favourites" };
         out.push(item(fav, Message::Radio(crate::radio_page::Msg::Favourite(i))));
-        out.push(item("Edit station", Message::Radio(crate::radio_page::Msg::Edit(i))));
+        out.push(item("Edit station", Message::EditStation(i)));
         if movable {
             if i > 0 {
                 out.push(item("Move up", Message::Radio(crate::radio_page::Msg::Move(i, true))));
@@ -766,11 +769,20 @@ impl App {
         layers.push(backdrop()).push(placed)
     }
 
+    /// Closes the menu. Outside select mode, a menu's songs were only its own
+    /// selection, so they go with it.
+    pub(super) fn dismiss_menu(&mut self) {
+        if !self.select_mode {
+            self.selection = None;
+        }
+        self.menu = None;
+    }
+
     /// Escape closes the submenu first, then the menu.
     pub(super) fn close_menu_step(&mut self) -> bool {
         match &mut self.menu {
             Some(menu) if menu.sub.is_some() => menu.sub = None,
-            Some(_) => self.menu = None,
+            Some(_) => self.dismiss_menu(),
             None => return false,
         }
         true
