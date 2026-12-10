@@ -9,6 +9,7 @@ mod advanced;
 mod catalog;
 mod direct;
 mod engine;
+mod formats;
 mod icons;
 mod info;
 mod keys;
@@ -26,6 +27,7 @@ mod radio;
 mod radio_page;
 mod settings;
 mod sizer;
+mod trash;
 mod tags;
 mod video;
 
@@ -43,6 +45,29 @@ use menus::{Menu, MenuId};
 use library::{Kind, Station, Track};
 
 const APP_ID: &str = "dev.lapinux.MediaPlayer";
+/// The action a second launch sends to the running copy, with the files it names.
+const OPEN_ACTION: &str = "open";
+
+/// What a launch brings: the files named on the command line, and the action a
+/// running copy is asked for (none just brings its window forward).
+struct Launch {
+    files: Vec<String>,
+    action: Option<String>,
+}
+
+impl cosmic::app::CosmicFlags for Launch {
+    type SubCommand = String;
+    type Args = Vec<String>;
+
+    fn action(&self) -> Option<&String> {
+        self.action.as_ref()
+    }
+
+    fn args(&self) -> Vec<&str> {
+        self.files.iter().map(String::as_str).collect()
+    }
+}
+
 const STALE_SUBTITLE: &str = "Another file started playing, so that subtitle file was not added.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +177,8 @@ const DRAWER_RIGHT: f32 = 12.0 + 30.0 + 4.0;
 /// player's: it keeps mute and the volume slider, and leaves the output device
 /// and queue buttons to the View menu.
 const NARROW_WIDTH: f32 = 900.0;
+/// How many of the most played songs the Made for You list holds.
+const MOST_PLAYED: usize = 25;
 const TUNES: [video::Tune; 4] = [video::Tune::SubDelay, video::Tune::AudioDelay, video::Tune::SubScale, video::Tune::SubPos];
 
 /// The panels that open above the video control bar, one at a time.
@@ -264,6 +291,14 @@ enum Repeat {
     One,
 }
 
+/// A track being dragged from a row: it goes to the queue if let go over it.
+#[derive(Debug, Clone)]
+struct TrackDrag {
+    item: Item,
+    from: Point,
+    moved: bool,
+}
+
 #[derive(Debug, Clone)]
 struct Item {
     title: String,
@@ -318,6 +353,55 @@ fn open_target(arg: &str) -> String {
         }
         None => arg.to_string(),
     }
+}
+
+/// The items for addresses and paths handed to the player: a folder gives every
+/// song in it, and anything that is neither music, video nor a station is left out.
+fn items_for_targets(targets: Vec<String>) -> Vec<Item> {
+    let mut items = Vec::new();
+    for target in targets {
+        if library::valid_stream_url(&target) {
+            items.push(Item::new(target.clone(), String::new(), target, Kind::Audio));
+            continue;
+        }
+        let path = PathBuf::from(&target);
+        if path.is_dir() {
+            items.extend(library::scan(&path).iter().map(Item::from));
+        } else if let Some(kind) = library::kind_of(&path).filter(|_| path.is_file()) {
+            let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            items.push(Item::new(title, String::new(), target, kind));
+        }
+    }
+    items
+}
+
+/// Each playlist file (.m3u, .m3u8, .pls) replaced by the targets it lists, read
+/// the way the playlist import reads them. Other targets pass through, and a
+/// playlist that cannot be read is left as it is, so it is then not played.
+fn expand_playlists(targets: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for target in targets {
+        let path = Path::new(&target);
+        let playlist = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "m3u" | "m3u8" | "pls"));
+        let text = if playlist { std::fs::read_to_string(path).ok() } else { None };
+        match text {
+            Some(text) => out.extend(library::parse_playlist(&text, path.parent().unwrap_or(Path::new("/")))),
+            None => out.push(target),
+        }
+    }
+    out
+}
+
+/// The launch arguments as the running copy should see them. A path is made
+/// absolute here, since the running copy has its own working folder.
+fn launch_path(target: String) -> String {
+    if library::valid_stream_url(&target) || !Path::new(&target).is_relative() {
+        return target;
+    }
+    std::path::absolute(&target).map(|p| p.to_string_lossy().into_owned()).unwrap_or(target)
 }
 
 /// The addresses in a `text/uri-list` drop, as `open_target` would take them:
@@ -436,6 +520,39 @@ enum Message {
     RemoveSong(u64, usize),
     /// The list is shared, so building a row does not copy the whole queue.
     PlayList(std::sync::Arc<Vec<Item>>, usize),
+    /// A row was pressed: it is highlighted, and a second press on it within
+    /// half a second plays the list from there.
+    PickItem(String, std::sync::Arc<Vec<Item>>, usize),
+    /// The pointer came onto or left a track row, so a drag can start from it.
+    HoverItem(Option<(String, Item)>),
+    /// The pointer left a track row: hover is cleared only if it is still on that row.
+    LeaveItem(String),
+    /// The pointer came into or left the queue.
+    QueueHover(bool),
+    /// Pointer moved, left button pressed or let go, while a row is under the
+    /// pointer or a drag is on.
+    TrackMove(Point),
+    /// A track row was pressed down: a drag from it may start.
+    TrackDown(Item),
+    TrackRelease,
+    /// A track row was right-clicked: the menu opens for the selection it is in.
+    RowMenu(Item),
+    /// A card was right-clicked: the songs of its page, for the Card menu.
+    CardMenu(pages::Page),
+    /// A Made for You list was right-clicked: the most played (`false`) or the mix (`true`).
+    MadeMenu(bool),
+    /// A station was right-clicked: its index, and whether the list lets it move.
+    StationMenu(usize, bool),
+    /// Songs were added to (`true`) or taken off the favourites.
+    SetFavourites(Vec<String>, bool),
+    /// The pointer moved anywhere in the window, so a menu opens beside it.
+    CursorAt(Point),
+    /// The Track menu's items, for the selection.
+    PlaySelection,
+    RemoveSelected,
+    ShowSelectedFolder,
+    /// The Ctrl or Shift key went down or up, for choosing several rows.
+    Modifiers(cosmic::iced::keyboard::Modifiers),
     PlayStation(usize),
     PlayPause,
     Next,
@@ -464,6 +581,8 @@ enum Message {
     /// Star or unstar a song, by file path.
     ToggleFavourite(String),
     Radio(radio_page::Msg),
+    /// Edit a station from a menu: the Radio page holds its form, so it is shown first.
+    EditStation(usize),
     /// The size of the picture area.
     AreaSize(Size),
     /// A window was resized. Narrow windows fold the volume slider away. Only
@@ -493,6 +612,8 @@ enum Message {
     QueueRead(Vec<(String, tags::Tags)>),
     /// Files or addresses dropped on the window, with where across they landed.
     Dropped(f32, Vec<u8>),
+    /// Files a second launch handed over: the running window plays them.
+    Forwarded(Vec<String>),
     /// A press outside the output device list.
     CloseDevices,
     /// The pointer moved over the picture.
@@ -504,6 +625,12 @@ enum Message {
     OpenSource(usize),
     PlayRecent(String),
     SelectAll,
+    /// The Select button of a list: starts or ends select mode.
+    ToggleSelect,
+    /// Asks, in the footer, before moving the selected files to the Trash.
+    AskTrash,
+    CancelTrash,
+    TrashSelected,
     ClearSelection,
     PlayNext,
     PlayLater,
@@ -534,6 +661,16 @@ struct App {
     menu: Option<Menu>,
     /// Where the right-click menu opens.
     menu_at: Point,
+    /// The page a card's menu was opened from, for its Open item.
+    card_page: Option<pages::Page>,
+    /// The address of the station a station's menu was opened for, and whether the list lets it move.
+    station_menu: Option<(bool, String)>,
+    /// The whole window's size, to place the Track menu.
+    window_size: Size,
+    /// Keys held down, for choosing several rows with Ctrl or Shift.
+    modifiers: cosmic::iced::keyboard::Modifiers,
+    /// The track a selection grew from, for Shift-click.
+    anchor: Option<String>,
     /// Where the pointer last was over the picture, and the size of that area.
     pointer: Point,
     area: Size,
@@ -544,6 +681,9 @@ struct App {
     index: Option<usize>,
     /// The item on an engine or held for one. Clearing the queue leaves it playing.
     playing: Option<Item>,
+    /// The item that was playing was moved to the Trash and plays on to its end.
+    /// This is where the queue goes next: the position of the item after it.
+    detached: Option<usize>,
     /// Station being played, so the star and the stream title can follow it.
     station: Option<usize>,
     show_queue: bool,
@@ -555,6 +695,19 @@ struct App {
     /// The queue's edge being dragged: the pointer x where the drag began and
     /// the width then.
     queue_drag: Option<(Option<f32>, u16)>,
+    /// The footer is asking whether to move the selected files to the Trash.
+    confirm_trash: bool,
+    /// Whether the list is in select mode: rows get check marks, a click toggles
+    /// a row, and the selection footer shows. Off, a click only picks a row.
+    select_mode: bool,
+    /// The row last pressed (shown as chosen), and when it was pressed.
+    picked: Option<String>,
+    last_pick: Option<(String, std::time::Instant)>,
+    /// The track under the pointer, the drag from it, and where the pointer is.
+    hover_item: Option<(String, Item)>,
+    track_drag: Option<TrackDrag>,
+    cursor: Point,
+    queue_hover: bool,
     /// What the queue shows for each file, by path: title, artist and length in
     /// seconds. Taken from the library, or read once from a file outside it.
     queue_info: std::collections::HashMap<String, (String, String, u32)>,
@@ -828,6 +981,7 @@ impl App {
         self.playback += 1;
         self.radio.forget();
         self.index = at;
+        self.detached = None;
         self.playing = Some(item.clone());
         // A station keeps its star and stream title whichever way it was reached
         // (queue, next, previous); anything else is not a station.
@@ -871,6 +1025,56 @@ impl App {
         self.tracks = tracks;
         // the queue looks its files up again in the new library
         self.queue_info.clear();
+    }
+
+    /// Drops files that were moved to the Trash from the library, the playlists,
+    /// the favourites and the queue.
+    fn forget_files(&mut self, gone: &std::collections::HashSet<String>) {
+        let kept: Vec<Track> = self.tracks.iter().filter(|t| !gone.contains(t.path.to_string_lossy().as_ref())).cloned().collect();
+        self.set_tracks(kept);
+        self.change_playlists(|p| {
+            let mut changed = false;
+            for list in &mut p.lists {
+                let before = list.songs.len();
+                list.songs.retain(|s| !gone.contains(&s.target));
+                changed |= list.songs.len() != before;
+            }
+            changed
+        });
+        self.favourites.retain(|f| !gone.contains(f));
+        self.save_favourites();
+        self.drop_from_queue(gone);
+    }
+
+    /// Takes the trashed files out of the queue. The playing position is kept
+    /// by its occurrence, or, when the playing file itself went, its successor.
+    fn drop_from_queue(&mut self, gone: &std::collections::HashSet<String>) {
+        // the engine may hold the next song from before the queue changed
+        self.forget_preload();
+        // before[p] is how many entries before position p stay in the queue, so
+        // each position can be followed by its place among the kept entries
+        let mut before = Vec::with_capacity(self.queue.len() + 1);
+        let mut kept_count = 0;
+        for item in &self.queue {
+            before.push(kept_count);
+            if !gone.contains(&item.target) {
+                kept_count += 1;
+            }
+        }
+        before.push(kept_count);
+        let moved = |p: usize| before.get(p).copied().unwrap_or(kept_count);
+        let playing_gone = self.index.is_some_and(|i| self.queue.get(i).is_some_and(|item| gone.contains(&item.target)));
+        match self.index {
+            // the file playing was trashed: it plays on to its end, and the next
+            // item of the queue is the one that follows it
+            Some(i) if playing_gone => self.detached = Some(moved(i)),
+            Some(i) => self.index = Some(moved(i)),
+            None => self.detached = self.detached.map(moved),
+        }
+        if playing_gone {
+            self.index = None;
+        }
+        self.queue.retain(|i| !gone.contains(&i.target));
     }
 
     /// The music process has neither started nor failed yet.
@@ -925,6 +1129,7 @@ impl App {
         self.playback += 1;
         self.radio.forget();
         self.index = None;
+        self.detached = None;
         self.playing = None;
         self.now = Now::default();
         self.video_on = false;
@@ -992,6 +1197,24 @@ impl App {
     /// `failed` that it could not be played, which never repeats it.
     fn step(&mut self, forward: bool, ended: bool, failed: bool) {
         let n = self.queue.len();
+        if let Some(next) = self.detached.take() {
+            // the song that was playing is gone from the queue; `next` is the first
+            // item that comes after its place, and the one before it goes back
+            if forward {
+                if next < n {
+                    return self.play_index(next);
+                }
+                if n > 0 && (self.repeat == Repeat::All || !ended) {
+                    return self.play_index(0);
+                }
+                return self.finish_playback();
+            }
+            if n > 0 {
+                let prev = if next == 0 { n - 1 } else { next - 1 };
+                return self.play_index(prev);
+            }
+            return self.finish_playback();
+        }
         let Some(i) = self.index else {
             // the queue was cleared while this was playing
             if ended {
@@ -1416,6 +1639,8 @@ impl App {
                 self.forget_preload();
                 self.queue.clear();
                 self.index = None;
+                // the song playing on ends the queue: there is no continuation left
+                self.detached = None;
             }
             Action::Fullscreen => {
                 if self.video_on {
@@ -1796,6 +2021,10 @@ impl App {
         if !self.favourites.remove(&path) {
             self.favourites.insert(path);
         }
+        self.save_favourites();
+    }
+
+    fn save_favourites(&mut self) {
         if let Some(dir) = favourites_path().parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -1937,7 +2166,10 @@ impl App {
                     }
                     r.into()
                 } else {
-                    let list = self.track_rows(self.visible_tracks(Kind::Video));
+                    // the video list has no title, so its Select button sits above it
+                    let header = row::with_capacity(2).push(widget::Space::new().width(Length::Fill)).push(self.select_button());
+                    let list = column::with_capacity(2).height(Length::Fill).push(container(header).padding([8, 16, 0, 16])).push(self.track_rows("videos", self.visible_tracks(Kind::Video)));
+                    let list: Element<'_, Message> = list.into();
                     // without the in-window player the picture is in mpv's own window
                     if self.inline_queue() {
                         row::with_capacity(2).push(container(list).width(Length::Fill)).push(self.queue_panel()).into()
@@ -1954,21 +2186,29 @@ impl App {
     }
 
     /// Made for You: mixes from how often you played things, kept on this computer.
-    fn made_for_you(&self) -> Element<'_, Message> {
+    /// The audio that has been played, most played first.
+    fn played_ranked(&self) -> Vec<&Track> {
         let count = |t: &Track| self.plays.get(&t.path.to_string_lossy().into_owned()).copied().unwrap_or(0);
         let mut played: Vec<&Track> = self.tracks.iter().filter(|t| t.kind == Kind::Audio && count(t) > 0).collect();
+        played.sort_by_key(|t| std::cmp::Reverse(count(t)));
+        played
+    }
+
+    fn made_for_you(&self) -> Element<'_, Message> {
+        let played = self.played_ranked();
         if played.is_empty() {
             return self.empty("Play some music and your mixes will show up here. Everything stays on this computer.");
         }
-        played.sort_by_key(|t| std::cmp::Reverse(count(t)));
         let mut col = column::with_capacity(4).spacing(12).padding(16);
-        let most: Vec<Item> = played.iter().take(25).map(|t| Item::from(*t)).collect();
+        let most: Vec<Item> = played.iter().take(MOST_PLAYED).map(|t| Item::from(*t)).collect();
         col = col.push(palette::h2("Most played"));
-        col = col.push(crate::palette::primary("Play the most played").on_press(Message::PlayList(std::sync::Arc::new(most), 0)));
+        let play_most = crate::palette::primary("Play the most played").on_press(Message::PlayList(std::sync::Arc::new(most), 0));
+        col = col.push(widget::mouse_area(play_most).on_right_press(Message::MadeMenu(false)));
         if let Some(top) = played.first().map(|t| t.artist.clone()).filter(|a| !a.is_empty()) {
             let mix: Vec<Item> = self.tracks.iter().filter(|t| t.kind == Kind::Audio && t.artist == top).map(Item::from).collect();
             col = col.push(palette::h2(format!("More from {top}")));
-            col = col.push(crate::palette::plain("Play this mix").on_press(Message::PlayList(std::sync::Arc::new(mix), 0)));
+            let play_mix = crate::palette::plain("Play this mix").on_press(Message::PlayList(std::sync::Arc::new(mix), 0));
+            col = col.push(widget::mouse_area(play_mix).on_right_press(Message::MadeMenu(true)));
         }
         scrollable(col).height(Length::Fill).into()
     }
@@ -2205,13 +2445,16 @@ impl App {
             if seconds > 0.0 {
                 line = line.push(palette::caption(fmt_time(seconds)));
             }
-            col = col.push(button::custom(line).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), false)).on_press(Message::PlayList(queue.clone(), i)));
+            let key = format!("queue:{i}:{}", it.target);
+            let chosen = self.picked.as_deref() == Some(key.as_str());
+            col = col.push(button::custom(line).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), chosen)).on_press(Message::PickItem(key, queue.clone(), i)));
         }
         // the line between the page and the queue, with room around it to take hold of
         let edge = container(palette::vline()).width(Length::Fixed(QUEUE_EDGE)).height(Length::Fill);
         let edge = lapin_ux_ui::a11y::hidden(widget::mouse_area(edge).interaction(cosmic::iced::mouse::Interaction::ResizingHorizontally).on_press(Message::QueueGrab));
         let list = container(scrollable(col)).width(Length::Fill).height(Length::Fill).padding([8.0, 8.0, 8.0, 0.0]);
-        row::with_capacity(2).push(edge).push(list).width(Length::Fixed(self.queue_width())).height(Length::Fill).into()
+        let panel = row::with_capacity(2).push(edge).push(list).width(Length::Fixed(self.queue_width())).height(Length::Fill);
+        widget::mouse_area(panel).on_enter(Message::QueueHover(true)).on_exit(Message::QueueHover(false)).into()
     }
 
     /// How wide the queue is, kept within its limits for this window.
@@ -2220,23 +2463,24 @@ impl App {
         !self.mini && !(self.fullscreen && self.video_on) && (self.show_queue || self.inline_queue())
     }
 
+    /// Plays the files a second launch handed over. They replace the queue, so
+    /// startup files still waiting to load must not join it later. A launch
+    /// that names nothing playable changes nothing.
+    fn forwarded(&mut self, targets: Vec<String>) {
+        let items = items_for_targets(expand_playlists(targets.iter().map(|a| open_target(a)).collect()));
+        if items.is_empty() {
+            self.notice = Some("Nothing that was opened can be played.".into());
+            return;
+        }
+        self.start.clear();
+        self.station = None;
+        self.play_list(items, 0);
+    }
+
     /// Plays what was dropped on the window, or adds it to the queue when it
     /// landed on the queue.
     fn dropped(&mut self, x: f32, data: &[u8]) {
-        let mut items = Vec::new();
-        for target in dropped_targets(data) {
-            if library::valid_stream_url(&target) {
-                items.push(Item::new(target.clone(), String::new(), target, Kind::Audio));
-                continue;
-            }
-            let path = PathBuf::from(&target);
-            if path.is_dir() {
-                items.extend(library::scan(&path).iter().map(Item::from));
-            } else if let Some(kind) = library::kind_of(&path).filter(|_| path.is_file()) {
-                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                items.push(Item::new(title, String::new(), target, kind));
-            }
-        }
+        let items = items_for_targets(dropped_targets(data));
         if items.is_empty() {
             self.notice = Some("Nothing that was dropped can be played.".into());
         } else if self.queue_on_screen() && x >= self.window_width - self.queue_width() {
@@ -2433,13 +2677,51 @@ impl App {
                 self.pointer = at;
                 self.last_activity = std::time::Instant::now();
             }
+            Message::CursorAt(at) => self.pointer = at,
+            Message::CardMenu(page) => {
+                let songs = self.songs_of(&page);
+                self.open_card_menu(songs, Some(page));
+            }
+            Message::MadeMenu(mix) => {
+                let songs: Vec<playlists::Song> = {
+                    let ranked = self.played_ranked();
+                    let items: Vec<Item> = if mix {
+                        match ranked.first().map(|t| t.artist.clone()).filter(|a| !a.is_empty()) {
+                            Some(top) => self.tracks.iter().filter(|t| t.kind == Kind::Audio && t.artist == top).map(Item::from).collect(),
+                            None => Vec::new(),
+                        }
+                    } else {
+                        ranked.iter().take(MOST_PLAYED).map(|t| Item::from(*t)).collect()
+                    };
+                    items.iter().map(playlists::Song::from).collect()
+                };
+                self.open_card_menu(songs, None);
+            }
+            Message::StationMenu(i, movable) => {
+                if let Some(s) = self.stations.get(i) {
+                    self.station_menu = Some((movable, s.url.clone()));
+                    self.menu_at = self.pointer;
+                    self.bar_menu = None;
+                    self.menu = Some(Menu { id: MenuId::Station, sub: None });
+                }
+            }
+            Message::SetFavourites(paths, on) => {
+                for path in paths {
+                    if on {
+                        self.favourites.insert(path);
+                    } else {
+                        self.favourites.remove(&path);
+                    }
+                }
+                self.save_favourites();
+            }
             Message::AreaSize(size) => self.area = size,
             Message::SubMenu(sub) => {
                 if let Some(m) = &mut self.menu {
                     m.sub = sub;
                 }
             }
-            Message::CloseMenu => self.menu = None,
+            Message::CloseMenu => self.dismiss_menu(),
             Message::WindowDrag => return self.core.drag(None),
             Message::WindowMinimise => return self.core.minimize(None),
             // the mini player can't be maximised
@@ -2455,21 +2737,63 @@ impl App {
             }
             Message::Choose(chosen) => {
                 self.menu = None;
-                return self.handle(*chosen);
+                let task = self.handle(*chosen);
+                // the action may have opened another menu, which keeps the selection
+                if self.menu.is_none() {
+                    self.dismiss_menu();
+                }
+                return task;
             }
             Message::OpenSource(at) => self.open_source(at),
             Message::PlayRecent(path) => self.play_recent(&path),
             Message::Dropped(x, data) => self.dropped(x, &data),
+            Message::Forwarded(targets) => self.forwarded(targets),
             Message::SelectAll => {
                 let songs = self.shown_songs();
+                self.select_mode = !songs.is_empty();
                 self.selection = (!songs.is_empty()).then_some(songs);
             }
+            Message::ToggleSelect => {
+                if self.select_mode {
+                    // Done also drops a pending Trash question
+                    self.end_selection();
+                } else {
+                    self.select_mode = true;
+                }
+            }
             Message::ClearSelection => self.selection = None,
+            Message::AskTrash => {
+                self.select_mode = true;
+                self.confirm_trash = self.selection.as_ref().is_some_and(|s| s.iter().any(is_local));
+            }
+            Message::CancelTrash => self.confirm_trash = false,
+            Message::TrashSelected => {
+                // a playlist may hold the same file twice: it is moved once
+                let mut seen = std::collections::HashSet::new();
+                let songs: Vec<playlists::Song> = self.selection.clone().unwrap_or_default().into_iter().filter(|s| is_local(s) && seen.insert(s.target.clone())).collect();
+                self.end_selection();
+                let mut gone = std::collections::HashSet::new();
+                let mut failed = Vec::new();
+                for song in &songs {
+                    match trash::move_to_trash(std::path::Path::new(&song.target)) {
+                        Ok(()) => {
+                            gone.insert(song.target.clone());
+                        }
+                        Err(e) => failed.push(format!("{} ({e})", song.title)),
+                    }
+                }
+                if !gone.is_empty() {
+                    self.forget_files(&gone);
+                }
+                if !failed.is_empty() {
+                    self.notice = Some(format!("These could not be moved to the Trash: {}", failed.join(", ")));
+                }
+            }
             ref m @ (Message::PlayNext | Message::PlayLater) => {
                 let next = matches!(m, Message::PlayNext);
                 let songs = self.chosen_songs();
                 self.queue_songs(songs, next);
-                self.selection = None;
+                self.end_selection();
             }
             Message::Bar(m) => {
                 self.bar_menu = if self.bar_menu == Some(m) { None } else { Some(m) };
@@ -2637,6 +2961,7 @@ impl App {
             Message::WindowResized(id, _) if self.core.main_window_id() != Some(id) => {}
             Message::WindowResized(_, size) => {
                 self.window_width = size.width;
+                self.window_size = size;
                 let reached = self.held_size.is_some_and(|h| (h.width - size.width).abs() < 1.0 && (h.height - size.height).abs() < 1.0);
                 if reached {
                     return self.release_limits();
@@ -2690,6 +3015,91 @@ impl App {
                     self.settings.queue_width = (f32::from(*width) - (x - from)).clamp(QUEUE_LEAST, most).round() as u16;
                 }
             }
+            Message::PickItem(key, items, i) => {
+                let now = std::time::Instant::now();
+                let double = self.last_pick.take().is_some_and(|(k, at)| k == key && now.duration_since(at) < std::time::Duration::from_millis(500));
+                self.picked = Some(key.clone());
+                if double {
+                    self.play_list(items.as_ref().clone(), i);
+                } else {
+                    self.choose_row(items.as_slice(), i);
+                    self.last_pick = Some((key, now));
+                }
+            }
+            Message::RowMenu(item) => {
+                // a right-click on a row outside the selection selects only that row
+                let inside = self.selection.as_ref().is_some_and(|s| s.iter().any(|x| x.target == item.target));
+                if !inside {
+                    self.selection = Some(vec![song_of(&item)]);
+                    self.anchor = Some(item.target.clone());
+                }
+                self.menu_at = self.pointer;
+                self.bar_menu = None;
+                self.menu = Some(Menu { id: MenuId::Track, sub: None });
+            }
+            Message::PlaySelection => {
+                let items: Vec<Item> = self.chosen_songs().iter().map(|s| item_of(s)).collect();
+                self.end_selection();
+                if !items.is_empty() {
+                    self.play_list(items, 0);
+                }
+            }
+            Message::ShowSelectedFolder => {
+                let songs = self.chosen_songs();
+                if let [song] = songs.as_slice() {
+                    if !song.target.contains("://") {
+                        return cosmic::iced::Task::future(menus::show_in_folder(PathBuf::from(&song.target))).discard();
+                    }
+                }
+            }
+            Message::RemoveSelected => {
+                if let Some(pages::Page::Playlist(id)) = self.pages.last().cloned() {
+                    let targets: Vec<String> = self.chosen_songs().into_iter().map(|s| s.target).collect();
+                    let at: Vec<usize> = self.playlists.get(id).map(|p| p.songs.iter().enumerate().filter(|(_, s)| targets.contains(&s.target)).map(|(i, _)| i).collect()).unwrap_or_default();
+                    // from the end, so each index is still right when it is used
+                    self.change_playlists(|p| {
+                        let mut changed = false;
+                        for i in at.into_iter().rev() {
+                            changed |= p.remove_song(id, i);
+                        }
+                        changed
+                    });
+                    self.end_selection();
+                }
+            }
+            Message::Modifiers(m) => self.modifiers = m,
+            Message::HoverItem(item) => self.hover_item = item,
+            Message::LeaveItem(key) => {
+                if self.hover_item.as_ref().is_some_and(|(k, _)| *k == key) {
+                    self.hover_item = None;
+                }
+            }
+            Message::QueueHover(inside) => self.queue_hover = inside,
+            Message::TrackMove(at) => {
+                self.cursor = at;
+                if let Some(drag) = &mut self.track_drag {
+                    if !drag.moved && (at.x - drag.from.x).hypot(at.y - drag.from.y) > 8.0 {
+                        drag.moved = true;
+                    }
+                }
+            }
+            Message::TrackDown(item) => self.track_drag = Some(TrackDrag { item, from: self.cursor, moved: false }),
+            Message::TrackRelease => {
+                if let Some(drag) = self.track_drag.take() {
+                    // dropped over the queue after moving: add it to the end
+                    if drag.moved && self.queue_on_screen() && self.queue_hover {
+                        if self.playing.is_none() && !self.queue.is_empty() {
+                            // idle with a queue left: keep it and start the track just added
+                            let at = self.queue.len();
+                            self.queue.push(drag.item);
+                            self.forget_preload();
+                            self.play_index(at);
+                        } else {
+                            self.queue_items(vec![drag.item], false);
+                        }
+                    }
+                }
+            }
             Message::ColumnDrop => {
                 if self.col_drag.take().is_some() | self.queue_drag.take().is_some() {
                     self.save_settings();
@@ -2729,7 +3139,12 @@ impl App {
             Message::Tagged(id, t) => {
                 // an empty answer means the reader failed: keep the names from the folders
                 if id == self.scan_id && !t.is_empty() {
-                    self.set_tracks(t);
+                    // a file moved to the Trash after the scan must not come back from its tags
+                    let listed: std::collections::HashSet<&std::path::Path> = self.tracks.iter().map(|x| x.path.as_path()).collect();
+                    let t: Vec<Track> = t.into_iter().filter(|x| listed.contains(x.path.as_path())).collect();
+                    if !t.is_empty() {
+                        self.set_tracks(t);
+                    }
                 }
             }
             Message::Covers(id, found) => {
@@ -2817,6 +3232,10 @@ impl App {
                 self.ask = None;
             }
             Message::Radio(msg) => return self.radio_msg(msg),
+            Message::EditStation(i) => {
+                self.show_section(Section::Radio);
+                return self.radio_msg(radio_page::Msg::Edit(i));
+            }
             Message::SetDevice(name) => {
                 for e in [&self.engine, &self.video].into_iter().flatten() {
                     e.set("audio-device", json!(name));
@@ -2852,9 +3271,18 @@ impl App {
 
 impl cosmic::Application for App {
     type Executor = cosmic::executor::Default;
-    type Flags = Vec<String>;
+    type Flags = Launch;
     type Message = Message;
     const APP_ID: &'static str = APP_ID;
+
+    fn dbus_activation(&mut self, msg: cosmic::dbus_activation::Message) -> Task<Message> {
+        // The window is brought forward by libcosmic. Files from a second launch
+        // go through `update` like a drop, so their notice and cue are handled there.
+        match msg.msg {
+            cosmic::dbus_activation::Details::ActivateAction { action, args } if action == OPEN_ACTION => Task::done(cosmic::Action::App(Message::Forwarded(args))),
+            _ => Task::none(),
+        }
+    }
 
     fn core(&self) -> &Core {
         &self.core
@@ -2864,7 +3292,8 @@ impl cosmic::Application for App {
         &mut self.core
     }
 
-    fn init(core: Core, start: Vec<String>) -> (Self, Task<Message>) {
+    fn init(core: Core, launch: Launch) -> (Self, Task<Message>) {
+        let start = launch.files;
         let mut app = App {
             core,
             engine: None,
@@ -2877,6 +3306,13 @@ impl cosmic::Application for App {
             section: Section::ListenNow,
             menu: None,
             menu_at: Point::ORIGIN,
+            card_page: None,
+            select_mode: false,
+            confirm_trash: false,
+            station_menu: None,
+            window_size: Size::ZERO,
+            modifiers: Default::default(),
+            anchor: None,
             pointer: Point::ORIGIN,
             area: Size::ZERO,
             selection: None,
@@ -2885,11 +3321,18 @@ impl cosmic::Application for App {
             queue: Vec::new(),
             index: None,
             playing: None,
+            detached: None,
             station: None,
             show_queue: false,
             window_width: 1100.0,
             col_drag: None,
             queue_drag: None,
+            picked: None,
+            last_pick: None,
+            hover_item: None,
+            track_drag: None,
+            cursor: Point::ORIGIN,
+            queue_hover: false,
             queue_info: std::collections::HashMap::new(),
             hide_video_queue: false,
             scan_wanted: false,
@@ -3038,6 +3481,12 @@ impl cosmic::Application for App {
         if self.col_drag.is_some() || self.queue_drag.is_some() {
             subs.push(cosmic::iced::event::listen_with(column_drag_message));
         }
+        // Ctrl and Shift held down choose several rows, and the pointer's place is kept for menus
+        subs.push(cosmic::iced::event::listen_with(input_message));
+        // a track row under the pointer, or a drag from one, follows the pointer
+        if self.hover_item.is_some() || self.track_drag.is_some() {
+            subs.push(cosmic::iced::event::listen_with(track_drag_message));
+        }
         // the Now Playing lines only tick while one of them is wider than the bar
         if !self.video_on && (self.playing.is_some() || self.station.is_some()) && self.marquee_overflow.iter().any(|o| *o > 0.0) {
             subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(50)).map(|_| Message::MarqueeTick));
@@ -3183,6 +3632,9 @@ impl App {
         let below = self.with_bar_menu(page.into());
         let page = column::with_capacity(3).push(titlebar(false)).push(self.menu_bar()).push(below);
         let mut page = cosmic::iced::widget::stack![page].width(Length::Fill).height(Length::Fill);
+        if let Some(layer) = self.context_menu_layer() {
+            page = page.push(layer);
+        }
         if self.about {
             page = page.push(about_dialog());
         }
@@ -3318,6 +3770,39 @@ fn column_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event:
     }
 }
 
+fn track_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event::Status, _id: cosmic::iced::window::Id) -> Option<Message> {
+    use cosmic::iced::{Event, mouse};
+    match event {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::TrackMove(position)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::TrackRelease),
+        _ => None,
+    }
+}
+
+fn input_message(event: cosmic::iced::Event, _status: cosmic::iced::event::Status, _id: cosmic::iced::window::Id) -> Option<Message> {
+    use cosmic::iced::{Event, keyboard, mouse};
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Modifiers(m)),
+        Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::CursorAt(position)),
+        _ => None,
+    }
+}
+
+/// A file on this computer, which can go to the Trash (a station cannot).
+fn is_local(song: &playlists::Song) -> bool {
+    !song.target.contains("://")
+}
+
+/// A row's item as a playlist song, for the selection.
+fn song_of(item: &Item) -> playlists::Song {
+    playlists::Song { title: item.title.clone(), artist: item.artist.clone(), target: item.target.clone(), video: item.kind == Kind::Video }
+}
+
+/// A selected song as a row's item, to play it.
+fn item_of(song: &playlists::Song) -> Item {
+    Item::new(song.title.clone(), song.artist.clone(), song.target.clone(), if song.video { Kind::Video } else { Kind::Audio })
+}
+
 fn key_to_message(key: &cosmic::iced::keyboard::Key, plain: bool) -> Message {
     use cosmic::iced::keyboard::{Key, key::Named};
     if matches!(key, Key::Named(Named::Escape)) {
@@ -3351,10 +3836,13 @@ fn main() -> cosmic::iced::Result {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .log_internal_errors(false)
         .init();
-    let start: Vec<String> = std::env::args().skip(1).map(|a| open_target(&a)).collect();
-    cosmic::app::run::<App>(
+    let files: Vec<String> = std::env::args().skip(1).map(|a| launch_path(open_target(&a))).collect();
+    // A launch with files is forwarded to the running copy, which plays them;
+    // a launch without any just brings that copy's window forward.
+    let launch = Launch { action: (!files.is_empty()).then(|| OPEN_ACTION.to_string()), files };
+    cosmic::app::run_single_instance::<App>(
         Settings::default().size(FULL_SIZE).size_limits(cosmic::iced::Limits::NONE.min_width(FULL_LEAST.width).min_height(FULL_LEAST.height)),
-        start,
+        launch,
     )
 }
 
@@ -3414,7 +3902,7 @@ mod tests {
 
     #[test]
     fn a_video_still_reopens_after_the_queue_was_cleared() {
-        let (mut app, _) = <App as cosmic::Application>::init(Core::default(), Vec::new());
+        let (mut app, _) = <App as cosmic::Application>::init(Core::default(), crate::Launch { files: Vec::new(), action: None });
         let item = Item::new("clip".into(), String::new(), "/videos/clip.mkv".into(), Kind::Video);
         // playing in the window
         app.queue = vec![item.clone()];
@@ -3431,7 +3919,7 @@ mod tests {
     }
 
     fn app(start: Vec<String>) -> App {
-        <App as cosmic::Application>::init(Core::default(), start).0
+        <App as cosmic::Application>::init(Core::default(), Launch { files: start, action: None }).0
     }
 
     #[test]
@@ -3710,5 +4198,58 @@ mod tests {
     fn network_items_are_marked() {
         assert!(Item::new("a".into(), String::new(), "https://x.example/s".into(), Kind::Audio).stream);
         assert!(!Item::new("a".into(), String::new(), "/home/a/b.mp3".into(), Kind::Audio).stream);
+    }
+
+    fn queued(app: &mut App, names: &[&str], index: Option<usize>) {
+        app.queue = names.iter().map(|n| Item::new(n.to_string(), String::new(), format!("/music/{n}"), Kind::Audio)).collect();
+        app.index = index;
+        app.playing = index.map(|i| app.queue[i].clone());
+    }
+
+    fn gone(names: &[&str]) -> std::collections::HashSet<String> {
+        names.iter().map(|n| format!("/music/{n}")).collect()
+    }
+
+    #[test]
+    fn trashing_the_playing_song_keeps_the_next_one_in_line() {
+        let mut app = app(Vec::new());
+        queued(&mut app, &["a", "b", "c"], Some(0));
+        app.drop_from_queue(&gone(&["a"]));
+        assert_eq!(app.index, None);
+        assert_eq!(app.detached, Some(0));
+        assert_eq!(app.queue.len(), 2);
+        assert_eq!(app.queue[0].target, "/music/b");
+    }
+
+    #[test]
+    fn queue_positions_follow_the_occurrence_not_the_first_match() {
+        let mut app = app(Vec::new());
+        // a second copy of the song that plays is the one that must be followed
+        queued(&mut app, &["a", "x", "b", "x", "c"], Some(3));
+        app.drop_from_queue(&gone(&["a"]));
+        assert_eq!(app.index, Some(2));
+        assert_eq!(app.queue[2].target, "/music/x");
+        assert_eq!(app.queue[2].title, "x");
+    }
+
+    #[test]
+    fn a_pending_preload_is_dropped_when_files_are_trashed() {
+        let mut app = app(Vec::new());
+        queued(&mut app, &["a", "b", "c"], Some(0));
+        app.preloaded = Some((1, "/music/b".into()));
+        app.drop_from_queue(&gone(&["c"]));
+        assert!(app.preloaded.is_none());
+    }
+
+    #[test]
+    fn play_next_after_a_trashed_song_goes_before_what_follows_it() {
+        let mut app = app(Vec::new());
+        queued(&mut app, &["a", "b", "c", "d"], Some(1));
+        app.drop_from_queue(&gone(&["b"]));
+        assert_eq!(app.detached, Some(1));
+        app.queue_items(vec![Item::new("x".into(), String::new(), "/music/x".into(), Kind::Audio)], true);
+        let names: Vec<&str> = app.queue.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(names, ["a", "x", "c", "d"]);
+        assert_eq!(app.detached, Some(1));
     }
 }

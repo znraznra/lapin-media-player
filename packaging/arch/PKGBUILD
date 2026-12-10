@@ -29,12 +29,16 @@ depends=(
     'vulkan-icd-loader' 'wayland' 'zlib'
     # The player itself
     'fontconfig' 'xdg-utils' 'xdg-desktop-portal' 'cosmic-icon-theme'
+    # File types: pkexec asks for the administrator password on Apply
+    'polkit'
 )
 makedepends=(
     'cargo' 'git' 'meson' 'python-docutils' 'ladspa' 'wayland-protocols'
     'ffnvcodec-headers' 'vulkan-headers'
 )
 options=('!lto' '!strip')
+# The file Settings > File types writes. Keep a changed copy on upgrade.
+backup=('usr/share/applications/mimeapps.list')
 
 _src="$startdir/../.."
 _mpv=0.42.0
@@ -161,8 +165,8 @@ package() {
     # Hidden from menus: gives the fallback video window the same taskbar icon
     install -Dm644 -t "$pkgdir/usr/share/applications" data/dev.lapinux.MediaPlayer.Video.desktop
     install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg
-    # Default for audio and video, read by Lapin UX sessions only
-    install -Dm644 -t "$pkgdir/usr/share/applications" data/lapinux-mimeapps.list
+    # Default audio and video apps for every desktop (lowest priority: the user's own mimeapps.list wins)
+    install -Dm644 -t "$pkgdir/usr/share/applications" data/mimeapps.list
     # libmpv for the player alone, in its own folder
     install -dm755 "$pkgdir$_libmpv_prefix/lib"
     cp -a "$(_libmpv_lib)"/libmpv.so* "$pkgdir$_libmpv_prefix/lib/"

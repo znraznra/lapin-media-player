@@ -10,6 +10,8 @@ use crate::playlists::Song;
 
 /// The side of a cover on a card.
 const CARD: f32 = 150.0;
+/// The width of the check mark column in select mode.
+const CHECK_W: f32 = 28.0;
 /// The picture inside a card, leaving the prototype's 6 px inset on each side.
 const PICTURE: f32 = 138.0;
 /// The side of the cover at the top of an album page.
@@ -76,10 +78,18 @@ fn column_edge<'a>(edge: usize) -> Element<'a, Message> {
     )
 }
 
+/// The check mark column that select mode adds to a list, on the left of its rows.
+fn check_cell<'a>(chosen: bool) -> Element<'a, Message> {
+    container(text::body(if chosen { "✓" } else { "" })).width(Length::Fixed(CHECK_W)).into()
+}
+
 /// Column labels above a song list, lined up with the rows below.
-fn song_heading<'a>(numbered: bool, [album, time]: [f32; 2]) -> Element<'a, Message> {
-    let labels = row::with_capacity(7)
-        .align_y(Alignment::Center)
+fn song_heading<'a>(numbered: bool, select: bool, [album, time]: [f32; 2]) -> Element<'a, Message> {
+    let mut labels = row::with_capacity(8).align_y(Alignment::Center);
+    if select {
+        labels = labels.push(widget::Space::new().width(Length::Fixed(CHECK_W)));
+    }
+    let labels = labels
         .push(container(text::caption(if numbered { "#" } else { "" })).width(Length::Fixed(LEAD_W)))
         .push(widget::Space::new().width(Length::Fixed(EDGE_W)))
         .push(heading_label("Title", Length::Fill))
@@ -155,7 +165,7 @@ fn tile<'a>(seed: &str, side: f32, icon_name: &'static str, icon_size: u16) -> E
 pub(crate) const ONE_LINE: cosmic::iced::core::text::Ellipsize = cosmic::iced::core::text::Ellipsize::End(cosmic::iced::core::text::EllipsizeHeightLimit::Lines(1));
 
 /// A cover with two lines of text under it.
-fn card<'a>(cover: Option<widget::image::Handle>, glyph: Option<&'static str>, title: String, sub: String, open: Message) -> Element<'a, Message> {
+fn card<'a>(cover: Option<widget::image::Handle>, glyph: Option<&'static str>, title: String, sub: String, open: Message, menu: Message) -> Element<'a, Message> {
     let picture: Element<'a, Message> = match cover {
         Some(h) => container(widget::image(h).width(Length::Fixed(PICTURE)).height(Length::Fixed(PICTURE)).border_radius([8.0; 4])).into(),
         // the gradient with the player's own glyph: a note, or the folder's
@@ -166,7 +176,8 @@ fn card<'a>(cover: Option<widget::image::Handle>, glyph: Option<&'static str>, t
         .push(container(picture).padding([0, 0, 6, 0]))
         .push(palette::strong(title).width(Length::Fixed(PICTURE)).ellipsize(ONE_LINE))
         .push(palette::caption(sub).width(Length::Fixed(PICTURE)).ellipsize(ONE_LINE));
-    button::custom(face).width(Length::Fixed(CARD)).padding(6).class(palette::card_button()).on_press(open).into()
+    let button = button::custom(face).width(Length::Fixed(CARD)).padding(6).class(palette::card_button()).on_press(open);
+    widget::mouse_area(button).on_right_press(menu).into()
 }
 
 /// Cards that wrap, filling the page.
@@ -216,7 +227,7 @@ impl App {
     // ---- moving around ----
 
     pub(super) fn show_section(&mut self, section: Section) {
-        self.selection = None;
+        self.end_selection();
         self.pages.clear();
         self.confirm_delete = None;
         self.prefs.capturing = None;
@@ -224,7 +235,7 @@ impl App {
     }
 
     pub(super) fn open_page(&mut self, page: Page) {
-        self.selection = None;
+        self.end_selection();
         self.confirm_delete = None;
         // A playlist is picked in the sidebar, so it starts afresh.
         if matches!(page, Page::Playlist(_)) {
@@ -236,7 +247,7 @@ impl App {
     }
 
     pub(super) fn go_back(&mut self) {
-        self.selection = None;
+        self.end_selection();
         self.confirm_delete = None;
         self.pages.pop();
     }
@@ -389,11 +400,13 @@ impl App {
 
     fn album_card<'a>(&'a self, album: &'a Album) -> Element<'a, Message> {
         let sub = if album.artist.is_empty() { plural(album.tracks.len(), "song") } else { album.artist.clone() };
-        card(self.cover_of(&album.tracks), None, album.key.name.clone(), sub, Message::Open(Page::Album(album.key.clone())))
+        let page = Page::Album(album.key.clone());
+        card(self.cover_of(&album.tracks), None, album.key.name.clone(), sub, Message::Open(page.clone()), Message::CardMenu(page))
     }
 
     fn artist_card<'a>(&'a self, artist: &'a Group) -> Element<'a, Message> {
-        card(self.cover_of(&artist.tracks), None, artist.name.clone(), plural(artist.tracks.len(), "song"), Message::Open(Page::Artist(artist.name.clone())))
+        let page = Page::Artist(artist.name.clone());
+        card(self.cover_of(&artist.tracks), None, artist.name.clone(), plural(artist.tracks.len(), "song"), Message::Open(page.clone()), Message::CardMenu(page))
     }
 
     /// A card per song. Each plays the list from its own place.
@@ -402,7 +415,7 @@ impl App {
         self.tracks_at(songs)
             .into_iter()
             .enumerate()
-            .map(|(i, t)| card(self.cover_of(&[songs[i]]), None, t.title.clone(), t.artist.clone(), Message::PlayList(items.clone(), i)))
+            .map(|(i, t)| card(self.cover_of(&[songs[i]]), None, t.title.clone(), t.artist.clone(), Message::PlayList(items.clone(), i), Message::RowMenu(items[i].clone())))
             .collect()
     }
 
@@ -412,11 +425,13 @@ impl App {
 
     /// Songs as lines: number, title and artist, album, time, then the favourite
     /// and add buttons. Track numbers replace the row number on an album page.
-    fn song_column<'a>(&'a self, tracks: &[&'a Track], numbered: bool) -> Element<'a, Message> {
+    fn song_column<'a>(&'a self, tracks: &[&'a Track], numbered: bool, list: &str) -> Element<'a, Message> {
         let items: Arc<Vec<Item>> = Arc::new(tracks.iter().map(|&t| Item::from(t)).collect());
         let widths = column_widths(self.settings.song_columns);
         let [album_w, time_w] = widths;
-        let mut col = column::with_capacity(tracks.len() + 1).spacing(2).push(song_heading(numbered, widths));
+        let mut col = column::with_capacity(tracks.len() + 1).spacing(2).push(song_heading(numbered, self.select_mode, widths));
+        // which rows are chosen, looked up by name rather than searched for each row
+        let chosen_now: std::collections::HashSet<&str> = self.selection.iter().flatten().map(|s| s.target.as_str()).collect();
         for (i, &t) in tracks.iter().enumerate() {
             let lead: Element<'a, Message> = if numbered {
                 let n = if t.meta.number > 0 { t.meta.number as usize } else { i + 1 };
@@ -440,22 +455,30 @@ impl App {
                 .push(text::caption(time).width(Length::Fixed(time_w)).ellipsize(ONE_LINE));
             let key = t.path.to_string_lossy().into_owned();
             let fav = self.favourites.contains(&key);
-            let play = button::custom(container(content).clip(true)).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&items[i].target), false)).on_press(Message::PlayList(items.clone(), i));
+            let target = items[i].target.clone();
+            let pick = format!("{list}:{i}:{target}");
+            let chosen = self.picked.as_deref() == Some(pick.as_str());
+            let play = button::custom(container(content).clip(true)).width(Length::Fill).padding([6, 10]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(pick.clone(), items.clone(), i)).on_press_down(Message::TrackDown(items[i].clone()));
+            let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some((pick.clone(), items[i].clone())))).on_exit(Message::LeaveItem(pick)).on_right_press(Message::RowMenu(items[i].clone()));
             let star = button::icon(crate::icons::get(if fav { "starred-symbolic" } else { "non-starred-symbolic" }))
                 .name(if fav { "Remove from favourites" } else { "Add to favourites" })
                 .on_press(Message::ToggleFavourite(key));
             let add = button::icon(crate::icons::get("list-add-symbolic")).name("Add to playlist").on_press(Message::AddToPlaylist(vec![Song::from(t)]));
             let trail = row::with_capacity(2).spacing(4).align_y(Alignment::Center).push(star).push(add);
-            col = col.push(row::with_capacity(2).spacing(4).align_y(Alignment::Center).push(play).push(container(trail).width(Length::Fixed(TRAIL_W))));
+            let mut line = row::with_capacity(3).spacing(4).align_y(Alignment::Center);
+            if self.select_mode {
+                line = line.push(check_cell(chosen_now.contains(items[i].target.as_str())));
+            }
+            col = col.push(line.push(play).push(container(trail).width(Length::Fixed(TRAIL_W))));
         }
         col.into()
     }
 
-    pub(super) fn track_rows<'a>(&'a self, tracks: Vec<&'a Track>) -> Element<'a, Message> {
+    pub(super) fn track_rows<'a>(&'a self, list: &'static str, tracks: Vec<&'a Track>) -> Element<'a, Message> {
         if tracks.is_empty() {
             return self.empty(if self.scanning { "Looking for your music and videos..." } else { "Nothing here yet. Put music in your Music folder or videos in Videos, or use File > Open." });
         }
-        scrollable(container(self.song_column(&tracks, false)).padding([0, 16])).height(Length::Fill).into()
+        scrollable(container(self.song_column(&tracks, false, list)).padding([0, 16])).height(Length::Fill).into()
     }
 
     pub(super) fn visible_tracks(&self, kind: Kind) -> Vec<&Track> {
@@ -465,16 +488,10 @@ impl App {
     /// The songs the page on screen lists, in its order: what Select all picks.
     /// Pages that show cards or stations list none.
     pub(super) fn shown_songs(&self) -> Vec<Song> {
-        let numbers = match self.pages.last() {
-            Some(Page::Album(key)) => self.catalog.album(key).map(|a| a.tracks.clone()),
-            Some(Page::Artist(name)) => catalog::group(&self.catalog.artists, name).map(|g| g.tracks.clone()),
-            Some(Page::Genre(name)) => catalog::group(&self.catalog.genres, name).map(|g| g.tracks.clone()),
-            Some(Page::Year(year)) => catalog::group(&self.catalog.years, &year.to_string()).map(|g| g.tracks.clone()),
-            Some(Page::Composer(name)) => catalog::group(&self.catalog.composers, name).map(|g| g.tracks.clone()),
-            Some(Page::Folder(dir)) => Some(catalog::folder(&self.tracks, dir).1),
-            Some(Page::Playlist(id)) => return self.playlists.get(*id).map(|p| p.songs.clone()).unwrap_or_default(),
-            Some(Page::RecentlyPlayed) => Some(catalog::recently_played(&self.tracks, &self.played)),
-            Some(Page::TopPicks) => Some(self.top_picks(LONG)),
+        match self.pages.last() {
+            // the rows on a folder page are its own songs; the songs below are behind its folder cards
+            Some(Page::Folder(dir)) => self.tracks_at(&catalog::folder(&self.tracks, dir).1).into_iter().map(Song::from).collect(),
+            Some(page) => self.songs_of(page),
             None => {
                 let tracks = match self.section {
                     Section::Songs => self.visible_tracks(Kind::Audio),
@@ -482,8 +499,24 @@ impl App {
                     Section::Videos if !self.video_on => self.visible_tracks(Kind::Video),
                     _ => Vec::new(),
                 };
-                return tracks.into_iter().map(Song::from).collect();
+                tracks.into_iter().map(Song::from).collect()
             }
+        }
+    }
+
+    /// The songs a page lists, in its order.
+    pub(super) fn songs_of(&self, page: &Page) -> Vec<Song> {
+        let numbers = match page {
+            Page::Album(key) => self.catalog.album(key).map(|a| a.tracks.clone()),
+            Page::Artist(name) => catalog::group(&self.catalog.artists, name).map(|g| g.tracks.clone()),
+            Page::Genre(name) => catalog::group(&self.catalog.genres, name).map(|g| g.tracks.clone()),
+            Page::Year(year) => catalog::group(&self.catalog.years, &year.to_string()).map(|g| g.tracks.clone()),
+            Page::Composer(name) => catalog::group(&self.catalog.composers, name).map(|g| g.tracks.clone()),
+            // as the folder page's Play does: the songs below it, in subfolders too
+            Page::Folder(dir) => Some(catalog::under(&self.tracks, dir)),
+            Page::Playlist(id) => return self.playlists.get(*id).map(|p| p.songs.clone()).unwrap_or_default(),
+            Page::RecentlyPlayed => Some(catalog::recently_played(&self.tracks, &self.played)),
+            Page::TopPicks => Some(self.top_picks(LONG)),
         };
         self.tracks_at(&numbers.unwrap_or_default()).into_iter().map(Song::from).collect()
     }
@@ -501,15 +534,15 @@ impl App {
     }
 
     /// A list of songs on a page, cut short when it is very long.
-    fn limited<'a>(&'a self, songs: &[usize], numbered: bool) -> Element<'a, Message> {
+    fn limited<'a>(&'a self, songs: &[usize], numbered: bool, list: &str) -> Element<'a, Message> {
         let shown = self.tracks_at(&songs[..songs.len().min(LONG)]);
-        let list = self.song_column(&shown, numbered);
+        let list_column = self.song_column(&shown, numbered, list);
         if songs.len() <= LONG {
-            return list;
+            return list_column;
         }
         column::with_capacity(2)
             .spacing(8)
-            .push(list)
+            .push(list_column)
             .push(text::caption(format!("Showing the first {LONG} of {} songs. Play includes every song.", songs.len())))
             .into()
     }
@@ -525,7 +558,7 @@ impl App {
             Section::Years => self.groups(title, &self.catalog.years, |g| Page::Year(g.name.parse().unwrap_or(0))),
             Section::Composers => self.groups(title, &self.catalog.composers, |g| Page::Composer(g.name.clone())),
             Section::Folders => self.titled(title, None, self.library_folders()),
-            Section::RecentlyAdded => self.titled(title, None, self.recently_added()),
+            Section::RecentlyAdded => self.titled(title, Some(self.select_button()), self.recently_added()),
             Section::Artists => {
                 let cards: Vec<_> = self.catalog.artists.iter().filter(|a| self.shows(&a.tracks)).map(|a| self.artist_card(a)).collect();
                 self.titled(title, None, self.cards_or_empty(cards))
@@ -534,8 +567,8 @@ impl App {
                 let cards: Vec<_> = self.catalog.albums.iter().filter(|a| self.shows(&a.tracks)).map(|a| self.album_card(a)).collect();
                 self.titled(title, None, self.cards_or_empty(cards))
             }
-            Section::Songs => self.titled(title, None, self.track_rows(self.visible_tracks(Kind::Audio))),
-            Section::Favourites => self.titled(title, None, self.track_rows(self.favourite_tracks())),
+            Section::Songs => self.titled(title, Some(self.select_button()), self.track_rows("songs", self.visible_tracks(Kind::Audio))),
+            Section::Favourites => self.titled(title, Some(self.select_button()), self.track_rows("favourites", self.favourite_tracks())),
             // The others draw their own pages.
             _ => self.empty(""),
         }
@@ -556,7 +589,7 @@ impl App {
             let cards: Vec<_> = groups
                 .iter()
                 .filter(|g| self.shows(&g.tracks))
-                .map(|g| card(self.cover_of(&g.tracks), None, g.name.clone(), plural(g.tracks.len(), "song"), Message::Open(page(g))))
+                .map(|g| card(self.cover_of(&g.tracks), None, g.name.clone(), plural(g.tracks.len(), "song"), Message::Open(page(g)), Message::CardMenu(page(g))))
                 .collect();
             if cards.is_empty() {
                 self.empty(if self.scanning { "Looking for your music..." } else { "None of your music says yet." })
@@ -568,7 +601,8 @@ impl App {
     }
 
     fn folder_card<'a>(dir: &Path, name: String, songs: usize) -> Element<'a, Message> {
-        card(None, Some("folder-symbolic"), name, plural(songs, "song"), Message::Open(Page::Folder(dir.to_path_buf())))
+        let page = Page::Folder(dir.to_path_buf());
+        card(None, Some("folder-symbolic"), name, plural(songs, "song"), Message::Open(page.clone()), Message::CardMenu(page))
     }
 
     fn library_folders(&self) -> Element<'_, Message> {
@@ -591,7 +625,7 @@ impl App {
             parts.push(shelf_row("Albums", albums, None));
         }
         if !songs.is_empty() {
-            parts.push(column::with_capacity(2).spacing(8).push(palette::h2("Songs")).push(self.song_column(&self.tracks_at(&songs), false)).into());
+            parts.push(column::with_capacity(2).spacing(8).push(palette::h2("Songs")).push(self.song_column(&self.tracks_at(&songs), false, "recent")).into());
         }
         if parts.is_empty() {
             return self.empty(if self.scanning { "Looking for your music..." } else { NO_MUSIC });
@@ -605,7 +639,7 @@ impl App {
         if !favourites.is_empty() {
             let mut col = column::with_capacity(favourites.len() + 1).spacing(2).push(palette::h2("Favourite stations"));
             for (i, s) in favourites {
-                col = col.push(side_entry("network-wireless-symbolic", s.name.clone(), false, Message::PlayStation(i)));
+                col = col.push(widget::mouse_area(side_entry("network-wireless-symbolic", s.name.clone(), false, Message::PlayStation(i))).on_right_press(Message::StationMenu(i, false)));
             }
             parts.push(col.into());
         }
@@ -641,19 +675,19 @@ impl App {
                 None => self.gone(key.name.clone()),
             },
             Page::Artist(name) => match catalog::group(&self.catalog.artists, name) {
-                Some(g) => self.group_page(g, true),
+                Some(g) => self.group_page(g, true, "artist"),
                 None => self.gone(name.clone()),
             },
             Page::Genre(name) => match catalog::group(&self.catalog.genres, name) {
-                Some(g) => self.group_page(g, true),
+                Some(g) => self.group_page(g, true, "genre"),
                 None => self.gone(name.clone()),
             },
             Page::Year(year) => match catalog::group(&self.catalog.years, &year.to_string()) {
-                Some(g) => self.group_page(g, true),
+                Some(g) => self.group_page(g, true, "year"),
                 None => self.gone(year.to_string()),
             },
             Page::Composer(name) => match catalog::group(&self.catalog.composers, name) {
-                Some(g) => self.group_page(g, false),
+                Some(g) => self.group_page(g, false, "composer"),
                 None => self.gone(name.clone()),
             },
             Page::Folder(dir) => self.folder_page(dir),
@@ -685,12 +719,12 @@ impl App {
             about = about.push(actions);
         }
         let head = row::with_capacity(2).spacing(16).push(picture).push(about);
-        let parts = vec![head.into(), self.limited(&album.tracks, true)];
-        self.titled(album.key.name.clone(), None, stack(parts))
+        let parts = vec![head.into(), self.limited(&album.tracks, true, &format!("album:{}:{}:{}", album.key.name, album.key.artist, album.key.folder.display()))];
+        self.titled(album.key.name.clone(), Some(self.select_button()), stack(parts))
     }
 
     /// An artist, genre, year or composer: their albums and songs.
-    fn group_page<'a>(&'a self, group: &'a Group, with_albums: bool) -> Element<'a, Message> {
+    fn group_page<'a>(&'a self, group: &'a Group, with_albums: bool, kind: &str) -> Element<'a, Message> {
         let mut parts: Vec<Element<'a, Message>> = Vec::with_capacity(3);
         parts.extend(play_actions(self.items_of(&group.tracks)));
         if with_albums {
@@ -699,8 +733,8 @@ impl App {
                 parts.push(shelf_row("Albums", albums, None));
             }
         }
-        parts.push(self.limited(&group.tracks, false));
-        self.titled(group.name.clone(), None, stack(parts))
+        parts.push(self.limited(&group.tracks, false, &format!("{kind}:{}", group.name)));
+        self.titled(group.name.clone(), Some(self.select_button()), stack(parts))
     }
 
     fn folder_page<'a>(&'a self, dir: &'a Path) -> Element<'a, Message> {
@@ -716,9 +750,9 @@ impl App {
             parts.push(widget::flex_row(cards).row_spacing(16).column_spacing(16).into());
         }
         if !songs.is_empty() {
-            parts.push(self.limited(&songs, false));
+            parts.push(self.limited(&songs, false, &format!("folder:{}", dir.display())));
         }
-        self.titled(name(dir), None, stack(parts))
+        self.titled(name(dir), Some(self.select_button()), stack(parts))
     }
 
     fn song_page<'a>(&'a self, title: &'static str, songs: Vec<usize>) -> Element<'a, Message> {
@@ -727,10 +761,10 @@ impl App {
         } else {
             let mut parts: Vec<Element<'a, Message>> = Vec::with_capacity(2);
             parts.extend(play_actions(self.items_of(&songs)));
-            parts.push(self.limited(&songs, false));
+            parts.push(self.limited(&songs, false, &format!("songs:{title}")));
             stack(parts)
         };
-        self.titled(title.to_string(), None, content)
+        self.titled(title.to_string(), Some(self.select_button()), content)
     }
 
     fn playlist_page(&self, id: u64) -> Element<'_, Message> {
@@ -771,15 +805,23 @@ impl App {
                     .push(crate::icons::icon(if song.video { "video-x-generic-symbolic" } else { "audio-x-generic-symbolic" }, 16))
                     .push(text::body(song.title.clone()).width(Length::FillPortion(3)))
                     .push(text::caption(song.artist.clone()).width(Length::FillPortion(2)));
-                let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::row(self.is_playing(&song.target), false)).on_press(Message::PlayList(items.clone(), i));
+                let target = items[i].target.clone();
+                let key = format!("playlist:{id}:{i}:{target}");
+                let chosen = self.picked.as_deref() == Some(key.as_str());
+                let play = button::custom(content).width(Length::Fill).padding([6, 12]).class(palette::row(self.is_playing(&target), chosen)).on_press(Message::PickItem(key.clone(), items.clone(), i)).on_press_down(Message::TrackDown(items[i].clone()));
+                let play = cosmic::widget::mouse_area(play).on_enter(Message::HoverItem(Some((key.clone(), items[i].clone())))).on_exit(Message::LeaveItem(key)).on_right_press(Message::RowMenu(items[i].clone()));
                 let up = button::icon(crate::icons::get("go-up-symbolic")).name("Move up").on_press_maybe((i > 0).then_some(Message::MoveSong(id, i, true)));
                 let down = button::icon(crate::icons::get("go-down-symbolic")).name("Move down").on_press_maybe((i < last).then_some(Message::MoveSong(id, i, false)));
                 let remove = button::icon(crate::icons::get("list-remove-symbolic")).name("Remove from playlist").on_press(Message::RemoveSong(id, i));
-                col = col.push(row::with_capacity(4).spacing(4).align_y(Alignment::Center).push(play).push(up).push(down).push(remove));
+                let mut line = row::with_capacity(5).spacing(4).align_y(Alignment::Center);
+                if self.select_mode {
+                    line = line.push(check_cell(self.selection.iter().flatten().any(|s| s.target == items[i].target)));
+                }
+                col = col.push(line.push(play).push(up).push(down).push(remove));
             }
             parts.push(col.into());
         }
-        self.titled(list.name.clone(), None, stack(parts))
+        self.titled(list.name.clone(), Some(self.select_button()), stack(parts))
     }
 }
 
