@@ -60,12 +60,20 @@ fn drive_top(file: &Path, drive: u64) -> PathBuf {
 fn drive_trash_dir(top: &Path, uid: u32) -> Result<PathBuf, String> {
     let shared = top.join(".Trash");
     if let Ok(meta) = std::fs::symlink_metadata(&shared) {
-        if meta.is_dir() && meta.mode() & 0o1000 != 0 {
+        // only a sticky folder that is ours or the administrator's can hold our folder:
+        // then no other user can rename it
+        let trusted = meta.uid() == 0 || meta.uid() == uid;
+        if meta.is_dir() && meta.mode() & 0o1000 != 0 && trusted {
             let own = shared.join(uid.to_string());
             if make_private(&own, uid, false).is_ok() {
                 return Ok(own);
             }
         }
+    }
+    // a folder at the top of the drive that others can write to could have ours renamed
+    let top_meta = std::fs::metadata(top).map_err(|e| e.to_string())?;
+    if top_meta.mode() & 0o022 != 0 && top_meta.mode() & 0o1000 == 0 {
+        return Err(format!("{} can be written by other users", top.display()));
     }
     let own = top.join(format!(".Trash-{uid}"));
     make_private(&own, uid, false)?;

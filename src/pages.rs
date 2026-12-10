@@ -489,6 +489,8 @@ impl App {
     /// Pages that show cards or stations list none.
     pub(super) fn shown_songs(&self) -> Vec<Song> {
         match self.pages.last() {
+            // the rows on a folder page are its own songs; the songs below are behind its folder cards
+            Some(Page::Folder(dir)) => self.tracks_at(&catalog::folder(&self.tracks, dir).1).into_iter().map(Song::from).collect(),
             Some(page) => self.songs_of(page),
             None => {
                 let tracks = match self.section {

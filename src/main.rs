@@ -955,8 +955,6 @@ impl App {
     /// Drops files that were moved to the Trash from the library, the playlists,
     /// the favourites and the queue.
     fn forget_files(&mut self, gone: &std::collections::HashSet<String>) {
-        // the engine may hold the next song from before the queue changed
-        self.forget_preload();
         let kept: Vec<Track> = self.tracks.iter().filter(|t| !gone.contains(t.path.to_string_lossy().as_ref())).cloned().collect();
         self.set_tracks(kept);
         self.change_playlists(|p| {
@@ -970,6 +968,14 @@ impl App {
         });
         self.favourites.retain(|f| !gone.contains(f));
         self.save_favourites();
+        self.drop_from_queue(gone);
+    }
+
+    /// Takes the trashed files out of the queue. The playing position is kept
+    /// by its occurrence, or, when the playing file itself went, its successor.
+    fn drop_from_queue(&mut self, gone: &std::collections::HashSet<String>) {
+        // the engine may hold the next song from before the queue changed
+        self.forget_preload();
         // before[p] is how many entries before position p stay in the queue, so
         // each position can be followed by its place among the kept entries
         let mut before = Vec::with_capacity(self.queue.len() + 1);
@@ -1558,6 +1564,8 @@ impl App {
                 self.forget_preload();
                 self.queue.clear();
                 self.index = None;
+                // the song playing on ends the queue: there is no continuation left
+                self.detached = None;
             }
             Action::Fullscreen => {
                 if self.video_on {
@@ -4116,7 +4124,7 @@ mod tests {
     fn trashing_the_playing_song_keeps_the_next_one_in_line() {
         let mut app = app(Vec::new());
         queued(&mut app, &["a", "b", "c"], Some(0));
-        app.forget_files(&gone(&["a"]));
+        app.drop_from_queue(&gone(&["a"]));
         assert_eq!(app.index, None);
         assert_eq!(app.detached, Some(0));
         assert_eq!(app.queue.len(), 2);
@@ -4128,7 +4136,7 @@ mod tests {
         let mut app = app(Vec::new());
         // a second copy of the song that plays is the one that must be followed
         queued(&mut app, &["a", "x", "b", "x", "c"], Some(3));
-        app.forget_files(&gone(&["a"]));
+        app.drop_from_queue(&gone(&["a"]));
         assert_eq!(app.index, Some(2));
         assert_eq!(app.queue[2].target, "/music/x");
         assert_eq!(app.queue[2].title, "x");
@@ -4139,7 +4147,19 @@ mod tests {
         let mut app = app(Vec::new());
         queued(&mut app, &["a", "b", "c"], Some(0));
         app.preloaded = Some((1, "/music/b".into()));
-        app.forget_files(&gone(&["c"]));
+        app.drop_from_queue(&gone(&["c"]));
         assert!(app.preloaded.is_none());
+    }
+
+    #[test]
+    fn play_next_after_a_trashed_song_goes_before_what_follows_it() {
+        let mut app = app(Vec::new());
+        queued(&mut app, &["a", "b", "c", "d"], Some(1));
+        app.drop_from_queue(&gone(&["b"]));
+        assert_eq!(app.detached, Some(1));
+        app.queue_items(vec![Item::new("x".into(), String::new(), "/music/x".into(), Kind::Audio)], true);
+        let names: Vec<&str> = app.queue.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(names, ["a", "x", "c", "d"]);
+        assert_eq!(app.detached, Some(1));
     }
 }

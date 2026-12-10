@@ -224,7 +224,12 @@ impl App {
             return;
         }
         let count = items.len();
-        let at = if next { self.index.map_or(0, |i| i + 1).min(self.queue.len()) } else { self.queue.len() };
+        // after the one playing; when that one was trashed, before the item that follows it
+        let at = match (next, self.detached, self.index) {
+            (true, Some(d), _) => d.min(self.queue.len()),
+            (true, None, i) => i.map_or(0, |i| i + 1).min(self.queue.len()),
+            (false, _, _) => self.queue.len(),
+        };
         // what comes next may change, so the song loaded ahead of time goes
         self.forget_preload();
         self.queue.splice(at..at, items);
