@@ -288,6 +288,14 @@ enum Repeat {
     One,
 }
 
+/// A track being dragged from a row: it goes to the queue if let go over it.
+#[derive(Debug, Clone)]
+struct TrackDrag {
+    item: Item,
+    from: Point,
+    moved: bool,
+}
+
 #[derive(Debug, Clone)]
 struct Item {
     title: String,
@@ -509,6 +517,21 @@ enum Message {
     RemoveSong(u64, usize),
     /// The list is shared, so building a row does not copy the whole queue.
     PlayList(std::sync::Arc<Vec<Item>>, usize),
+    /// A row was pressed: it is highlighted, and a second press on it within
+    /// half a second plays the list from there.
+    PickItem(String, std::sync::Arc<Vec<Item>>, usize),
+    /// The pointer came onto or left a track row, so a drag can start from it.
+    HoverItem(Option<(String, Item)>),
+    /// The pointer left a track row: hover is cleared only if it is still on that row.
+    LeaveItem(String),
+    /// The pointer came into or left the queue.
+    QueueHover(bool),
+    /// Pointer moved, left button pressed or let go, while a row is under the
+    /// pointer or a drag is on.
+    TrackMove(Point),
+    /// A track row was pressed down: a drag from it may start.
+    TrackDown(Item),
+    TrackRelease,
     PlayStation(usize),
     PlayPause,
     Next,
@@ -630,6 +653,14 @@ struct App {
     /// The queue's edge being dragged: the pointer x where the drag began and
     /// the width then.
     queue_drag: Option<(Option<f32>, u16)>,
+    /// The row last pressed (shown as chosen), and when it was pressed.
+    picked: Option<String>,
+    last_pick: Option<(String, std::time::Instant)>,
+    /// The track under the pointer, the drag from it, and where the pointer is.
+    hover_item: Option<(String, Item)>,
+    track_drag: Option<TrackDrag>,
+    cursor: Point,
+    queue_hover: bool,
     /// What the queue shows for each file, by path: title, artist and length in
     /// seconds. Taken from the library, or read once from a file outside it.
     queue_info: std::collections::HashMap<String, (String, String, u32)>,
@@ -2012,7 +2043,7 @@ impl App {
                     }
                     r.into()
                 } else {
-                    let list = self.track_rows(self.visible_tracks(Kind::Video));
+                    let list = self.track_rows("videos", self.visible_tracks(Kind::Video));
                     // without the in-window player the picture is in mpv's own window
                     if self.inline_queue() {
                         row::with_capacity(2).push(container(list).width(Length::Fill)).push(self.queue_panel()).into()
@@ -2280,13 +2311,16 @@ impl App {
             if seconds > 0.0 {
                 line = line.push(palette::caption(fmt_time(seconds)));
             }
-            col = col.push(button::custom(line).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), false)).on_press(Message::PlayList(queue.clone(), i)));
+            let key = format!("queue:{i}:{}", it.target);
+            let chosen = self.picked.as_deref() == Some(key.as_str());
+            col = col.push(button::custom(line).width(Length::Fill).padding([6, 12]).class(palette::row(self.index == Some(i), chosen)).on_press(Message::PickItem(key, queue.clone(), i)));
         }
         // the line between the page and the queue, with room around it to take hold of
         let edge = container(palette::vline()).width(Length::Fixed(QUEUE_EDGE)).height(Length::Fill);
         let edge = lapin_ux_ui::a11y::hidden(widget::mouse_area(edge).interaction(cosmic::iced::mouse::Interaction::ResizingHorizontally).on_press(Message::QueueGrab));
         let list = container(scrollable(col)).width(Length::Fill).height(Length::Fill).padding([8.0, 8.0, 8.0, 0.0]);
-        row::with_capacity(2).push(edge).push(list).width(Length::Fixed(self.queue_width())).height(Length::Fill).into()
+        let panel = row::with_capacity(2).push(edge).push(list).width(Length::Fixed(self.queue_width())).height(Length::Fill);
+        widget::mouse_area(panel).on_enter(Message::QueueHover(true)).on_exit(Message::QueueHover(false)).into()
     }
 
     /// How wide the queue is, kept within its limits for this window.
@@ -2767,6 +2801,48 @@ impl App {
                     self.settings.queue_width = (f32::from(*width) - (x - from)).clamp(QUEUE_LEAST, most).round() as u16;
                 }
             }
+            Message::PickItem(key, items, i) => {
+                let now = std::time::Instant::now();
+                let double = self.last_pick.take().is_some_and(|(k, at)| k == key && now.duration_since(at) < std::time::Duration::from_millis(500));
+                self.picked = Some(key.clone());
+                if double {
+                    self.play_list(items.as_ref().clone(), i);
+                } else {
+                    self.last_pick = Some((key, now));
+                }
+            }
+            Message::HoverItem(item) => self.hover_item = item,
+            Message::LeaveItem(key) => {
+                if self.hover_item.as_ref().is_some_and(|(k, _)| *k == key) {
+                    self.hover_item = None;
+                }
+            }
+            Message::QueueHover(inside) => self.queue_hover = inside,
+            Message::TrackMove(at) => {
+                self.cursor = at;
+                if let Some(drag) = &mut self.track_drag {
+                    if !drag.moved && (at.x - drag.from.x).hypot(at.y - drag.from.y) > 8.0 {
+                        drag.moved = true;
+                    }
+                }
+            }
+            Message::TrackDown(item) => self.track_drag = Some(TrackDrag { item, from: self.cursor, moved: false }),
+            Message::TrackRelease => {
+                if let Some(drag) = self.track_drag.take() {
+                    // dropped over the queue after moving: add it to the end
+                    if drag.moved && self.queue_on_screen() && self.queue_hover {
+                        if self.playing.is_none() && !self.queue.is_empty() {
+                            // idle with a queue left: keep it and start the track just added
+                            let at = self.queue.len();
+                            self.queue.push(drag.item);
+                            self.forget_preload();
+                            self.play_index(at);
+                        } else {
+                            self.queue_items(vec![drag.item], false);
+                        }
+                    }
+                }
+            }
             Message::ColumnDrop => {
                 if self.col_drag.take().is_some() | self.queue_drag.take().is_some() {
                     self.save_settings();
@@ -2977,6 +3053,12 @@ impl cosmic::Application for App {
             window_width: 1100.0,
             col_drag: None,
             queue_drag: None,
+            picked: None,
+            last_pick: None,
+            hover_item: None,
+            track_drag: None,
+            cursor: Point::ORIGIN,
+            queue_hover: false,
             queue_info: std::collections::HashMap::new(),
             hide_video_queue: false,
             scan_wanted: false,
@@ -3124,6 +3206,10 @@ impl cosmic::Application for App {
         // a song list column edge or the queue's edge follows the pointer until it is let go
         if self.col_drag.is_some() || self.queue_drag.is_some() {
             subs.push(cosmic::iced::event::listen_with(column_drag_message));
+        }
+        // a track row under the pointer, or a drag from one, follows the pointer
+        if self.hover_item.is_some() || self.track_drag.is_some() {
+            subs.push(cosmic::iced::event::listen_with(track_drag_message));
         }
         // the Now Playing lines only tick while one of them is wider than the bar
         if !self.video_on && (self.playing.is_some() || self.station.is_some()) && self.marquee_overflow.iter().any(|o| *o > 0.0) {
@@ -3401,6 +3487,15 @@ fn column_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event:
     match event {
         Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::ColumnMove(position.x)),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left) | mouse::Event::CursorLeft) => Some(Message::ColumnDrop),
+        _ => None,
+    }
+}
+
+fn track_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event::Status, _id: cosmic::iced::window::Id) -> Option<Message> {
+    use cosmic::iced::{Event, mouse};
+    match event {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::TrackMove(position)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::TrackRelease),
         _ => None,
     }
 }
