@@ -12,6 +12,8 @@ projects, each under its own licence.
 | smithay-clipboard | Clipboard, drag and drop | MIT | built into the program, with Lapin UX's patch | [pop-os/smithay-clipboard](https://github.com/pop-os/smithay-clipboard) |
 | libmpv2-sys | Rust bindings to `libmpv` | LGPL-2.1 | built into the program | [crates.io](https://crates.io/crates/libmpv2-sys) |
 | COSMIC icons | Symbolic icons used by the toolkit's controls | CC-BY-SA-4.0 | installed as a dependency (`cosmic-icon-theme`) | [pop-os/cosmic-icons](https://github.com/pop-os/cosmic-icons) |
+| Music note glyph | Note inside the audio file icons | MIT (Kenan Gundogan, Fontsio) | drawn into the file icons, installed with the package | [svgrepo.com/svg/394295](https://www.svgrepo.com/svg/394295/music-note) |
+| Closed-captions glyph (`cc-card`) | CC mark inside the subtitle file icons | Public domain (TableCheck) | drawn into the file icons, installed with the package | [svgrepo.com/svg/368256](https://www.svgrepo.com/svg/368256/cc-card) |
 | Open Sans | Font bundled with the toolkit | Apache-2.0 (as stated in the bundled font files) | built into the program | [pop-os/libcosmic](https://github.com/pop-os/libcosmic) |
 | Noto Sans Mono | Monospace font bundled with the toolkit | OFL-1.1 | built into the program | [pop-os/libcosmic](https://github.com/pop-os/libcosmic) |
 | Lapin UX shared crates | Widgets and the crash log (`lapin-ux-ui`, `lapin-ux-core`) | GPL-3.0-only | built into the program | [znraznra/lapin-ux](https://github.com/znraznra/lapin-ux) |

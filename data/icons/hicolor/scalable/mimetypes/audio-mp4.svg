@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <filter id="sheet" x="-25%" y="-10%" width="150%" height="125%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4.5" flood-color="#1d2b3a" flood-opacity="0.18"/>
+    </filter>
+    <filter id="lift" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#1d2b3a" flood-opacity="0.22"/>
+    </filter>
+    <filter id="ear" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="-2" dy="2" stdDeviation="2.5" flood-color="#1d2b3a" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="acc" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff7a59"/><stop offset="1" stop-color="#e8452c"/>
+    </linearGradient>
+  </defs>
+  <path filter="url(#sheet)" fill="#ffffff"
+        d="M52 10 H172 L212 50 V238 Q212 246 204 246 H52 Q44 246 44 238 V18 Q44 10 52 10 Z"/>
+  <path filter="url(#ear)" fill="#e7ebf0"
+        d="M172 10 V44 Q172 50 178 50 H212 Z"/>
+  <path d="M72 11 V245 M184 51 V245" stroke="#dde2e8" stroke-width="2"/>
+  <rect x="51.5" y="20.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="39.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="59.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="59.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="78.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="78.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="98.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="98.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="117.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="117.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="137.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="137.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="156.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="156.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="176.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="176.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="195.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="195.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="215.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="215.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <circle cx="128.0" cy="116" r="46" fill="url(#acc)" filter="url(#lift)"/>
+  <!-- Music note: Kenan Gundogan (Fontsio), MIT licence, svgrepo.com/svg/394295 -->
+  <path fill="#ffffff" transform="translate(106.72 88.40) scale(2.3)" d="m18.07.169c-.148-.106-.333-.169-.532-.169-.111 0-.217.02-.316.055l.006-.002-11.077 3.938c-.361.131-.613.471-.613.869v.001 2.193.042 10.604c-.534-.295-1.169-.469-1.846-.471h-.001c-.043-.002-.093-.003-.143-.003-1.904 0-3.458 1.497-3.549 3.379v.008c.091 1.89 1.645 3.388 3.549 3.388.05 0 .1-.001.15-.003h-.007c.043.002.093.003.143.003 1.904 0 3.458-1.497 3.549-3.379v-.008-12.883l9.23-3.223v8.973c-.534-.294-1.17-.468-1.846-.47h-.001c-.043-.002-.094-.003-.144-.003-1.904 0-3.457 1.498-3.547 3.379v.008c.09 1.89 1.644 3.388 3.548 3.388.051 0 .101-.001.151-.003h-.007c.031.001.068.002.105.002 1.696 0 3.12-1.166 3.513-2.74l.005-.025c.042-.101.068-.217.069-.34v-15.754c0-.31-.153-.585-.388-.752l-.003-.002z"/>
+  <text x="128.0" y="212" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-weight="800" font-size="26" fill="#4a5462" text-anchor="middle">M4A</text>
+</svg>
