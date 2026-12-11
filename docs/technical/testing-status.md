@@ -30,6 +30,7 @@ Delete, not yet seen on a screen: in select mode, Move to Trash asks in the foot
 
 ## Windows release
 
+- The MSI was built and unpacked with `msiexec /a`; its 18 files match the bundle. Installing, upgrading and uninstalling it have not been tried.
 - `cargo test` passes on Windows with `libmpv-2.dll` next to the test binary: 147 tests. The stations-file test runs on Unix only, because its location comes from `XDG_CONFIG_HOME`.
 - Reported working on Windows: playback, single-click highlight and double-click play on tracks, albums, artists, folders, stations and Listen Now, drag to the queue with its label, the queue's Clear button, the video picture's Back to list and tap to play or pause, the look of the popup windows, the sidebar's search box, the app icon, and the process leaving Task Manager when the title-bar X is used.
 - Not yet checked on Windows: the folder watching (adding, changing and removing files while the player is open), the Properties panel and the tag editor (libmpv and lofty read, ffmpeg writes), covers from folder and embedded pictures, the File types registration and Default apps, the message shown when `libmpv-2.dll` is missing, and that no console windows appear while tags are read.
