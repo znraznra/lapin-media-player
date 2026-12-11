@@ -3459,16 +3459,16 @@ impl App {
                 if skipped > 0 {
                     self.notice = Some(format!("{skipped} folder{} or file{} in the library folders could not be read, so some items may be missing.", if skipped == 1 { "" } else { "s" }, if skipped == 1 { "" } else { "s" }));
                 }
-                // a re-read that finds the same files changes nothing, so it costs no more than the walk
+                // the same files keep the names already read from them
                 let full = std::mem::take(&mut self.full_rescan);
                 let unchanged = !full && self.tracks.len() == t.len() && self.tracks.iter().zip(&t).all(|(a, b)| a.path == b.path);
-                let next = if unchanged {
-                    Task::none()
-                } else {
-                    let next = self.enrich(&t);
+                // Tags and pictures are asked for every time: unchanged files come
+                // from the cache, and an earlier answer may have been dropped
+                // as out of date when this scan began.
+                let next = self.enrich(&t);
+                if !unchanged {
                     self.set_tracks(t);
-                    next
-                };
+                }
                 if std::mem::take(&mut self.rescan_due) {
                     return Task::batch([next, self.start_scan()]);
                 }
@@ -3524,6 +3524,8 @@ impl App {
                 if !self.settings.show_covers {
                     self.covers.clear();
                 }
+                // with tags off, the names from the folders have to come back
+                self.full_rescan = true;
                 return self.start_scan();
             }
             Message::RemoveFolder(i) => {

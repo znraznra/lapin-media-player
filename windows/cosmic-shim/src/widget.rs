@@ -727,30 +727,35 @@ where
     .text_size(14.0)
 }
 
-/// Children laid out in one row, with room between them. The row does not
-/// wrap yet: the spacing is set by `row_spacing`.
+/// Cards in rows that wrap to the width, as libcosmic's `flex_row` lays them.
 pub fn flex_row<'a, M: 'a>(children: Vec<Element<'a, M>>) -> FlexRow<'a, M> {
-    FlexRow { row: iced::widget::Row::with_children(children) }
+    FlexRow { children, row_spacing: 0.0, column_spacing: 0.0 }
 }
 
 /// The row that `flex_row` builds.
 pub struct FlexRow<'a, M> {
-    row: iced::widget::Row<'a, M, Theme, Renderer>,
+    children: Vec<Element<'a, M>>,
+    row_spacing: f32,
+    column_spacing: f32,
 }
 
 impl<'a, M: 'a> FlexRow<'a, M> {
-    pub fn row_spacing(self, spacing: impl Into<iced::Pixels>) -> Self {
-        Self { row: self.row.spacing(spacing) }
+    /// The space between one row and the next.
+    pub fn row_spacing(mut self, spacing: impl Into<iced::Pixels>) -> Self {
+        self.row_spacing = spacing.into().0;
+        self
     }
 
-    pub fn column_spacing(self, _spacing: impl Into<iced::Pixels>) -> Self {
+    /// The space between neighbours in a row.
+    pub fn column_spacing(mut self, spacing: impl Into<iced::Pixels>) -> Self {
+        self.column_spacing = spacing.into().0;
         self
     }
 }
 
 impl<'a, M: 'a> From<FlexRow<'a, M>> for Element<'a, M> {
     fn from(flex: FlexRow<'a, M>) -> Self {
-        flex.row.into()
+        iced::widget::Row::with_children(flex.children).spacing(flex.column_spacing).width(Length::Fill).wrap().vertical_spacing(flex.row_spacing).into()
     }
 }
 
