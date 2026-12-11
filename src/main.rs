@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Lapin Media Player (#222): music library, radio and video, on an mpv engine.
+//! Leapy (#222): music library, radio and video, on an mpv engine.
 //! It follows the light or dark choice of the session like every other Lapin
 //! window. The network is used only when the user asks: playing an address or
 //! a station, searching or updating from the station directory, or saving a
@@ -3797,7 +3797,7 @@ impl cosmic::Application for App {
             }
         }
         let title = match app.core.main_window_id() {
-            Some(id) => app.set_window_title("Media Player".into(), id),
+            Some(id) => app.set_window_title("Leapy".into(), id),
             None => Task::none(),
         };
         // the app draws its own title bar (see titlebar), so the desktop header is left off
@@ -4008,7 +4008,7 @@ impl App {
         if self.about {
             page = page.push(about_dialog());
         }
-        container(lapin_ux_ui::a11y::group("Media Player", page)).class(palette::background()).width(Length::Fill).height(Length::Fill).into()
+        container(lapin_ux_ui::a11y::group("Leapy", page)).class(palette::background()).width(Length::Fill).height(Length::Fill).into()
     }
 }
 
@@ -4017,20 +4017,20 @@ fn about_dialog<'a>() -> Element<'a, Message> {
     let close = Message::Do(Action::About);
     let head = row::with_capacity(2)
         .align_y(Alignment::Center)
-        .push(widget::text::title4("About Lapin Media Player").width(Length::Fill))
+        .push(widget::text::title4("About Leapy").width(Length::Fill))
         .push(button::icon(crate::icons::get("lapin-window-close")).name("Close").on_press(close.clone()).class(palette::flat()));
     let tile = lapin_ux_ui::a11y::hidden(crate::icons::app(84));
     let small = |s: &'static str| text::caption(s).width(Length::Fill);
     let notes = column::with_capacity(3)
         .spacing(8)
         .push(small("Plays through mpv (GPL-2.0-or-later) and FFmpeg. Their licence files ship with this package."))
-        .push(small("Lapin Media Player is not affiliated with or endorsed by Microsoft. It uses no Microsoft logos, artwork or proprietary fonts."))
+        .push(small("Leapy is not affiliated with or endorsed by Microsoft. It uses no Microsoft logos, artwork or proprietary fonts."))
         .push(small("Nothing leaves this computer until you ask for it, such as when you search for radio stations."));
     let body = column::with_capacity(5)
         .spacing(8)
         .align_x(Alignment::Center)
         .push(tile)
-        .push(palette::h2("Lapin Media Player"))
+        .push(palette::h2("Leapy"))
         .push(text::caption(concat!("Version ", env!("CARGO_PKG_VERSION"))))
         .push(container(text::body("The media player for Lapin UX: music, videos and internet radio.")).padding([8, 0]))
         .push(container(notes).padding(16).width(Length::Fill).class(palette::note()));
@@ -4040,7 +4040,7 @@ fn about_dialog<'a>() -> Element<'a, Message> {
         .push(container(body).padding([24, 32]))
         .push(palette::line())
         .push(container(palette::primary("Close").on_press(close.clone())).center_x(Length::Fill).padding(16));
-    let card = container(lapin_ux_ui::a11y::group("About Lapin Media Player", card)).width(Length::Fixed(440.0)).class(palette::menu(12.0));
+    let card = container(lapin_ux_ui::a11y::group("About Leapy", card)).width(Length::Fixed(440.0)).class(palette::menu(12.0));
     // a click on the dim layer closes the dialog; the card itself takes clicks
     let card = cosmic::widget::mouse_area(card).on_press(Message::Activity);
     let scrim = cosmic::widget::mouse_area(container(card).center(Length::Fill).padding(16).class(palette::scrim())).on_press(close);
@@ -4087,7 +4087,7 @@ fn titlebar<'a>(mini: bool) -> Element<'a, Message> {
         .padding([0, 0, 0, 6])
         .align_y(Alignment::Center)
         .push(lapin_ux_ui::a11y::hidden(crate::icons::app(16)))
-        .push(text::body("Media Player").size(13).font(cosmic::font::semibold()));
+        .push(text::body("Leapy").size(13).font(cosmic::font::semibold()));
     let mut drag = widget::mouse_area(container(name).width(Length::Fill).height(Length::Fill).align_y(Alignment::Center)).on_press(Message::WindowDrag);
     if !mini {
         drag = drag.on_double_click(Message::WindowMaximise);
@@ -4287,7 +4287,7 @@ fn set_cloaked(on: bool) {
 fn main_hwnd() -> Option<windows_sys::Win32::Foundation::HWND> {
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
-    let (class, title) = (wide("Window Class"), wide("Media Player"));
+    let (class, title) = (wide("Window Class"), wide("Leapy"));
     // SAFETY: both strings are NUL-terminated UTF-16 buffers that live across the call.
     let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
     (!hwnd.is_null()).then_some(hwnd)
@@ -4340,7 +4340,7 @@ fn main() -> cosmic::iced::Result {
     #[cfg(not(unix))]
     {
         if another_instance_running() {
-            eprintln!("Lapin Media Player is already running.");
+            eprintln!("Leapy is already running.");
             return Ok(());
         }
     }

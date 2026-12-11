@@ -26,7 +26,7 @@ const SHARED_GLOBS: &str = "/usr/share/mime/globs2";
 /// The header written at the top of the defaults file.
 const HEADER: &str = "# Default audio and video apps, shipped by leapy for every\n\
 # desktop. The user's own ~/.config/mimeapps.list still wins over it.\n\
-# Written by Lapin Media Player from Settings > File types.\n";
+# Written by Leapy from Settings > File types.\n";
 
 /// What is chosen before the person changes anything: the same types the
 /// package's defaults file names.

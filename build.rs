@@ -7,6 +7,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winres::WindowsResource::new();
         res.set_icon("windows/app/rabbit.ico");
+        // the name Task Manager and the file's details show
+        res.set("ProductName", "Leapy");
+        res.set("FileDescription", "Leapy");
         res.compile().expect("the app icon could not be embedded in the program");
     }
 }

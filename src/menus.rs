@@ -400,7 +400,7 @@ impl App {
                 check(picture, self.fullscreen, "Full screen", Message::Do(Action::Fullscreen)),
                 action("Close", Action::Quit),
             ],
-            MenuId::Help => vec![action("About Lapin Media Player", Action::About)],
+            MenuId::Help => vec![action("About Leapy", Action::About)],
             MenuId::Video => {
                 let mut list = self.transport_entries();
                 list.extend([

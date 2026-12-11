@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The part of libcosmic's API that Lapin Media Player uses, built on upstream
+//! The part of libcosmic's API that Leapy uses, built on upstream
 //! iced 0.14 for Windows. It has no accessibility tree (Windows has no screen
 //! reader support in this port, by decision) and no desktop integration.
 //!

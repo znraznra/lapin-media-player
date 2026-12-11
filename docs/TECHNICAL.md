@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [Work log](WORKLOG.md)
 
-This is the overview of how Lapin Media Player is built and what each part does. The detail is split into one file per area under [`technical/`](technical/), so parallel changes don't collide:
+This is the overview of how Leapy is built and what each part does. The detail is split into one file per area under [`technical/`](technical/), so parallel changes don't collide:
 
 | Area | What it covers |
 |---|---|

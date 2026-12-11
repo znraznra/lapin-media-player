@@ -129,7 +129,7 @@ impl Root {
     }
     #[zbus(property)]
     fn identity(&self) -> String {
-        "Lapin Media Player".into()
+        "Leapy".into()
     }
     #[zbus(property)]
     fn desktop_entry(&self) -> String {
@@ -242,7 +242,7 @@ async fn inhibit() -> anyhow::Result<zbus::zvariant::OwnedFd> {
             "/org/freedesktop/login1",
             Some("org.freedesktop.login1.Manager"),
             "Inhibit",
-            &("idle:sleep", "Lapin Media Player", "Playing media", "block"),
+            &("idle:sleep", "Leapy", "Playing media", "block"),
         )
         .await?;
     Ok(reply.body().deserialize::<zbus::zvariant::OwnedFd>()?)

@@ -1,7 +1,7 @@
-Lapin Media Player for Windows: third-party notices
+Leapy for Windows: third-party notices
 ====================================================
 
-Lapin Media Player is released under the GNU General Public License,
+Leapy is released under the GNU General Public License,
 version 3 only (licences\Lapin-GPL-3.0.txt). Its source code is the
 repository it was built from.
 
@@ -40,8 +40,8 @@ FFmpeg is not included in this folder. The player does not bundle
 ffmpeg.exe or ffprobe.exe.
 
 
-Lapin Media Player's own licence
---------------------------------
+Leapy's own licence
+-------------------
 
 The licence text is in licences\Lapin-GPL-3.0.txt. The player's credits
 are in CREDITS.md in the repository.

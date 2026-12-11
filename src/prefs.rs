@@ -673,7 +673,7 @@ impl App {
             Msg::FormatsApplied(result) => {
                 self.prefs.applying = false;
                 self.prefs.formats_status = Some(match result {
-                    Ok(()) => "Saved. The file types you ticked now open in Lapin Media Player.".into(),
+                    Ok(()) => "Saved. The file types you ticked now open in Leapy.".into(),
                     Err(why) => why,
                 });
             }
@@ -857,7 +857,7 @@ impl App {
         let total = self.prefs.formats.len();
         let mut out = vec![heading("Opened by default")];
         out.push(note(format!(
-            "Tick the file types Lapin Media Player should open by default. Apply makes them the defaults for every desktop, and asks for an administrator password only to write the shared defaults file. {} of {total} ticked.",
+            "Tick the file types Leapy should open by default. Apply makes them the defaults for every desktop, and asks for an administrator password only to write the shared defaults file. {} of {total} ticked.",
             chosen.len()
         )));
         out.push(setting(
@@ -902,7 +902,7 @@ impl App {
                 .on_input(|v| Message::Pref(Msg::UserAgent(v)))
                 .width(Length::Fill)
                 .into(),
-            note("A cleared name takes full effect the next time Media Player starts."),
+            note("A cleared name takes full effect the next time Leapy starts."),
         ]
     }
 
@@ -970,7 +970,7 @@ impl App {
         );
         out.push(crate::palette::plain("Copy my mpv settings").on_press(Message::Pref(Msg::ImportConf)).into());
         out.push(note("Reads your mpv.conf and adds its options here. The file is not changed."));
-        out.push(note("A removed option takes full effect the next time Media Player starts."));
+        out.push(note("A removed option takes full effect the next time Leapy starts."));
         out
     }
 }

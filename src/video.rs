@@ -687,14 +687,14 @@ impl Player {
                 ("load-scripts", "no".into()),
                 ("terminal", "no".into()),
                 ("audio-display", "no".into()),
-                ("audio-client-name", "Lapin Media Player".into()),
+                ("audio-client-name", "Leapy".into()),
                 ("sub-auto", "fuzzy".into()),
             ];
             if audio {
                 // Shown only when a video falls back to mpv's own window.
                 opts.extend([
                     ("gapless-audio", "yes".into()),
-                    ("title", "Lapin Media Player".into()),
+                    ("title", "Leapy".into()),
                 ]);
                 // Only Wayland windows have an app ID; mpv refuses the option elsewhere.
                 #[cfg(unix)]

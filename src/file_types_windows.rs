@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Windows file types: makes Lapin Media Player an app Windows offers for the
+//! Windows file types: makes Leapy an app Windows offers for the
 //! audio and video types ticked in Settings > File types, and shows each type's
 //! own icon in Explorer. Everything is written under the person's own user
 //! hive (HKEY_CURRENT_USER) and the player's own folder. Windows keeps the last
@@ -22,7 +22,7 @@ use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNo
 use crate::formats;
 
 /// The player's name in Windows' list of apps and in the file type descriptions.
-const APP_NAME: &str = "Lapin Media Player";
+const APP_NAME: &str = "Leapy";
 /// The name the player registers under in Default apps.
 const REGISTERED_NAME: &str = "dev.lapinux.Leapy";
 /// Where the player's registration lives, under the person's own user hive.

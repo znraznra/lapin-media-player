@@ -1,4 +1,4 @@
-# Testing Lapin Media Player
+# Testing Leapy
 
 How to check a change, and what still needs a real display. Read [CONTRIBUTING.md](CONTRIBUTING.md) first for the workflow.
 

@@ -1,6 +1,6 @@
 # Credits
 
-Lapin Media Player is released under GPL-3.0-only. It builds on these open-source
+Leapy is released under GPL-3.0-only. It builds on these open-source
 projects, each under its own licence.
 
 | Component | Use | Licence | How it gets here | Source |
@@ -32,6 +32,6 @@ stations.
 ## Trademarks
 
 Microsoft, Windows, Fluent and Selawik are trademarks of Microsoft. COSMIC is a
-trademark of System76. Lapin Media Player is an independent open-source project
+trademark of System76. Leapy is an independent open-source project
 and is not affiliated with, sponsored or endorsed by Microsoft, System76 or any
 other trademark owner. It ships no Microsoft logos, artwork or proprietary fonts.

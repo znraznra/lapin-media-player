@@ -253,7 +253,7 @@ pub fn run<A: Application>(settings: Settings, flags: A::Flags) -> iced::Result 
     };
 
     iced::daemon(boot, update::<A>, view::<A>)
-        .title(|_: &Shell<A>, _: window::Id| "Media Player".to_string())
+        .title(|_: &Shell<A>, _: window::Id| "Leapy".to_string())
         .subscription(|shell: &Shell<A>| {
             Subscription::batch([
                 shell.app.subscription().map(Message::App),
