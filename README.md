@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="data/icons/hicolor/scalable/apps/dev.lapinux.Leapy.svg" alt="Lapin Media Player icon: a play button on an indigo film strip" width="128" height="128">
+  <img src="data/icons/hicolor/scalable/apps/dev.lapinux.Leapy.svg" alt="Leapy icon: a play button on an indigo film strip" width="128" height="128">
 </p>
 
-<h1 align="center">Lapin Media Player</h1>
+<h1 align="center">Leapy</h1>
 
 <p align="center">
   <b>Music and video that play offline, with internet radio when you ask for it.</b><br>
@@ -26,7 +26,7 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-Lapin Media Player keeps your music library, plays video inside its own window and tunes in to internet radio stations you choose. The mpv engine does the playing, and the player keeps its own mpv settings, so your own mpv setup stays as it is. It lives in its own repository so it can be updated apart from the rest of Lapin UX, and Lapin UX does not install it for you.
+Leapy keeps your music library, plays video inside its own window and tunes in to internet radio stations you choose. The mpv engine does the playing, and the player keeps its own mpv settings, so your own mpv setup stays as it is. It lives in its own repository so it can be updated apart from the rest of Lapin UX, and Lapin UX does not install it for you.
 
 > **Preview.** Everything listed below is built. Most of the work left is checking it on real hardware: the audio equaliser and gapless playback are built and wait for a test with a real display and speakers. See the [roadmap](docs/ROADMAP.md) and the [testing status](docs/technical/testing-status.md).
 
@@ -106,6 +106,6 @@ The title bar label, the slider widgets and the crash log come from the `lapin-u
 
 ## License
 
-Copyright © 2026 Znra. Lapin Media Player is released under GPL-3.0-only, the same licence as the Lapin UX crates it builds on. The full text is in [LICENSE](LICENSE). Third-party parts keep their own licences. [CREDITS.md](CREDITS.md) lists them, along with the trademark notices.
+Copyright © 2026 Znra. Leapy is released under GPL-3.0-only, the same licence as the Lapin UX crates it builds on. The full text is in [LICENSE](LICENSE). Third-party parts keep their own licences. [CREDITS.md](CREDITS.md) lists them, along with the trademark notices.
 
-Lapin Media Player is an independent project, not affiliated with or endorsed by Microsoft. It ships no Microsoft logos, artwork or proprietary fonts.
+Leapy is an independent project, not affiliated with or endorsed by Microsoft. It ships no Microsoft logos, artwork or proprietary fonts.
