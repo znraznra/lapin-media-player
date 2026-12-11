@@ -8,12 +8,12 @@ Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first. Security problems f
 
 - **Test it on your own computer** and report what doesn't work. Much of it can only be checked on a real display with real sound, video and graphics cards. The [testing guide](TESTING.md) lists what still needs a look.
 - **Fix or improve the docs**: the README, the files in [`docs/`](docs/), the testing guide.
-- **Pick up a bug or a feature** from the [issue list](https://github.com/znraznra/lapin-media-player/issues).
-- **Help others** by answering questions in [Discussions](https://github.com/znraznra/lapin-media-player/discussions).
+- **Pick up a bug or a feature** from the [issue list](https://github.com/znraznra/Leapy/issues).
+- **Help others** by answering questions in [Discussions](https://github.com/znraznra/Leapy/discussions).
 
 ## Reporting a bug
 
-1. Check the [open issues](https://github.com/znraznra/lapin-media-player/issues) first. If it's there, add what you know to it.
+1. Check the [open issues](https://github.com/znraznra/Leapy/issues) first. If it's there, add what you know to it.
 2. Otherwise open a new issue with the **Bug report** template.
 3. Tell us how you ran it, which file or station you used, and what you did before the problem appeared.
 4. Attach the terminal output from starting the player from a terminal. It saves a lot of guessing.
@@ -39,7 +39,7 @@ You'll need Arch Linux (or an Arch-based system), Rust, and a little patience: t
 
 These come from real bugs. Please read [CLAUDE.md](CLAUDE.md) in full before changing anything in the areas below. It is written for both people and AI assistants.
 
-- **The player writes only its own folders.** Its settings live in `~/.config/dev.lapinux.MediaPlayer`. It must not change shared COSMIC or GTK settings, or the user's own mpv configuration. The one exception is File types: Apply sets the ticked audio and video types in the user's `mimeapps.list` (and COSMIC's desktop-specific file when present), at the user's explicit request.
+- **The player writes only its own folders.** Its settings live in `~/.config/dev.lapinux.Leapy`. It must not change shared COSMIC or GTK settings, or the user's own mpv configuration. The one exception is File types: Apply sets the ticked audio and video types in the user's `mimeapps.list` (and COSMIC's desktop-specific file when present), at the user's explicit request.
 - **No network access you were not asked for.** Only playing a station, opening a web address, searching or updating the station directory, and adding or saving a station logo may reach the network. See [the privacy rule](docs/TECHNICAL.md#privacy-rule).
 - **Keep the player working without a crash.** Errors from files, D-Bus and the mpv engine must be shown to the user, not turned into a panic.
 
@@ -67,4 +67,4 @@ Lapin Media Player is released under GPL-3.0-only, see [LICENSE](LICENSE). By se
 
 ## Questions
 
-Ask in [Discussions](https://github.com/znraznra/lapin-media-player/discussions). No question is too basic.
+Ask in [Discussions](https://github.com/znraznra/Leapy/discussions). No question is too basic.

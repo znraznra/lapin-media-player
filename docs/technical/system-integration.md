@@ -4,11 +4,11 @@
 
 ## Media keys, MPRIS and sleep
 
-`mpris.rs` serves `org.mpris.MediaPlayer2` and `.Player` on the session bus as `org.mpris.MediaPlayer2.dev.lapinux.MediaPlayer`. Media keys, the desktop's media controls and `playerctl` can play, pause, skip, stop, seek and raise the window. App state is published through a `watch` channel and commands return as messages, so the window stays the only owner of playback. While something plays the player holds a logind `idle:sleep` inhibitor (dropped on pause or stop), so the screen does not lock or sleep mid-song. With no session bus the player works as before and only logs a warning.
+`mpris.rs` serves `org.mpris.MediaPlayer2` and `.Player` on the session bus as `org.mpris.MediaPlayer2.dev.lapinux.Leapy`. Media keys, the desktop's media controls and `playerctl` can play, pause, skip, stop, seek and raise the window. App state is published through a `watch` channel and commands return as messages, so the window stays the only owner of playback. While something plays the player holds a logind `idle:sleep` inhibitor (dropped on pause or stop), so the screen does not lock or sleep mid-song. With no session bus the player works as before and only logs a warning.
 
 ## One window
 
-The player runs as one instance. It starts through libcosmic's `run_single_instance`, which asks the session bus for the app ID `dev.lapinux.MediaPlayer`. If another copy already holds that name, a second launch does not open a window: it sends that copy the files it was given (paths made absolute first, since the running copy has its own folder) and exits. The running window is raised, and the files play as if they had been dropped on it. A second launch with no files only raises the window. With no session bus, or with `COSMIC_SINGLE_INSTANCE=0` in the environment, every launch opens its own window as before.
+The player runs as one instance. It starts through libcosmic's `run_single_instance`, which asks the session bus for the app ID `dev.lapinux.Leapy`. If another copy already holds that name, a second launch does not open a window: it sends that copy the files it was given (paths made absolute first, since the running copy has its own folder) and exits. The running window is raised, and the files play as if they had been dropped on it. A second launch with no files only raises the window. With no session bus, or with `COSMIC_SINGLE_INSTANCE=0` in the environment, every launch opens its own window as before.
 
 
 ## Default player
@@ -17,6 +17,14 @@ This package ships `/usr/share/applications/mimeapps.list`, the shared defaults 
 
 The player's desktop entry lists every audio and video type in the shared MIME database, plus the shipped defaults, so a ticked type always resolves to this player. Apply in File types writes the ticked types to the real file, and the symlink keeps pointing at it. That file is in a system folder, so Apply asks for an administrator password through `pkexec`, which runs a fixed `/bin/sh` script that writes the new file in place. If the file already says what is ticked, nothing is asked for. A cancelled or refused request changes nothing. Apply also sets each ticked type to this player in the user's own `~/.config/mimeapps.list`, and in COSMIC's `lapinux:cosmic-mimeapps.list` when that file exists, since COSMIC's file manager reads it first. Only the ticked types change, and nothing is asked for. Unticked types are left as they are. Those files are in the user's home folder, so this needs no `items()` entry; removing the package removes only the shared file.
 
+## Upgrading from the old name
+
+The package was `lapin-media-player` with the app ID `dev.lapinux.MediaPlayer`.
+
+- `leapy` replaces and conflicts with the old package, so pacman removes it. If File types had changed the shared `mimeapps.list`, pacman keeps it as `.pacsave` and `leapy.install` brings it back with the new desktop ID.
+- A hidden `dev.lapinux.MediaPlayer.desktop` is installed, so defaults saved under the old ID still open the player.
+- At startup, `~/.config/dev.lapinux.MediaPlayer` is renamed to `dev.lapinux.Leapy` if the new folder does not exist yet. An existing new folder is never touched.
+
 ## File icons
 
 The package installs a file icon for each audio, video and subtitle MIME type it knows, in `/usr/share/icons/hicolor/scalable/mimetypes/`. The file is named after the MIME type with `/` replaced by `-` (`audio/mpeg` is `audio-mpeg.svg`), which is how desktops look up file icons, so a file shows the icon for its type whether or not this player is the default for it. Each icon carries one extension of its type as its label, such as `MP3` or `MKV`; extensions that share a MIME type, such as `.mp4` and `.m4v`, share its icon. Subtitle icons (`text-x-ssa.svg` and the rest) are installed too, but File types does not yet offer subtitle types, so they show for those files only once it does. The source SVGs are in `data/icons/hicolor/scalable/mimetypes/`. Icon themes that have their own icon for a type take precedence over these files.
@@ -24,6 +32,6 @@ The package installs a file icon for each audio, video and subtitle MIME type it
 
 ## Coexistence
 
-The player writes only its own `dev.lapinux.MediaPlayer` folder, plus the File types defaults described above, which are the only changes it makes to the person's `mimeapps.list` files. Nothing is added to `items()` in Lapin UX's `tools/lapin-ux-uninstall`. It replaces no COSMIC package, so nothing goes in `LAPIN_PKGS` or `STOCK` there. Uninstalling never deletes the library data folder.
+The player writes only its own `dev.lapinux.Leapy` folder, plus the File types defaults described above, which are the only changes it makes to the person's `mimeapps.list` files. Nothing is added to `items()` in Lapin UX's `tools/lapin-ux-uninstall`. It replaces no COSMIC package, so nothing goes in `LAPIN_PKGS` or `STOCK` there. Uninstalling never deletes the library data folder.
 
 

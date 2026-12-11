@@ -13,12 +13,12 @@ use std::process::{Command, Stdio};
 /// The package installs it, and only this player writes it, through Apply.
 pub const SYSTEM_FILE: &str = "/usr/share/applications/mimeapps.list";
 /// The desktop entry the defaults point at.
-const DESKTOP_ID: &str = "dev.lapinux.MediaPlayer.desktop";
+const DESKTOP_ID: &str = "dev.lapinux.Leapy.desktop";
 /// The shared MIME database, which lists every known type and its file endings.
 const SHARED_TYPES: &str = "/usr/share/mime/types";
 const SHARED_GLOBS: &str = "/usr/share/mime/globs2";
 /// The header written at the top of the defaults file.
-const HEADER: &str = "# Default audio and video apps, shipped by lapin-media-player for every\n\
+const HEADER: &str = "# Default audio and video apps, shipped by leapy for every\n\
 # desktop. The user's own ~/.config/mimeapps.list still wins over it.\n\
 # Written by Lapin Media Player from Settings > File types.\n";
 
@@ -349,7 +349,7 @@ mod tests {
     fn the_file_names_only_chosen_media_types() {
         let chosen = vec!["video/mp4".to_string(), "text/plain".to_string(), "audio/flac\n[Evil]".to_string(), "audio/flac".to_string()];
         let text = file_text(&chosen);
-        assert!(text.contains("[Default Applications]\naudio/flac=dev.lapinux.MediaPlayer.desktop\nvideo/mp4=dev.lapinux.MediaPlayer.desktop\n"));
+        assert!(text.contains("[Default Applications]\naudio/flac=dev.lapinux.Leapy.desktop\nvideo/mp4=dev.lapinux.Leapy.desktop\n"));
         assert!(!text.contains("text/plain"));
         assert!(!text.contains("Evil"));
     }
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn a_file_with_the_same_defaults_matches_whatever_its_order_and_header() {
         let chosen = vec!["video/mp4".to_string(), "audio/flac".to_string()];
-        let reordered = "# another header\n[Default Applications]\nvideo/mp4=dev.lapinux.MediaPlayer.desktop\naudio/flac=dev.lapinux.MediaPlayer.desktop\naudio/ogg=other.desktop\n";
+        let reordered = "# another header\n[Default Applications]\nvideo/mp4=dev.lapinux.Leapy.desktop\naudio/flac=dev.lapinux.Leapy.desktop\naudio/ogg=other.desktop\n";
         let wanted: BTreeSet<String> = chosen.iter().cloned().collect();
         assert_eq!(associations(reordered), wanted);
         assert_eq!(associations(&file_text(&chosen)), wanted);
@@ -368,7 +368,7 @@ mod tests {
     fn the_defaults_are_all_media_types() {
         assert!(DEFAULT_TYPES.iter().all(|t| is_media(t)));
         let text = file_text(&DEFAULT_TYPES.iter().map(|t| (*t).to_string()).collect::<Vec<_>>());
-        assert_eq!(text.matches("=dev.lapinux.MediaPlayer.desktop").count(), DEFAULT_TYPES.len());
+        assert_eq!(text.matches("=dev.lapinux.Leapy.desktop").count(), DEFAULT_TYPES.len());
     }
 
     #[test]
@@ -377,8 +377,8 @@ mod tests {
         let before = "[Default Applications]\naudio/mpeg=mpv.desktop\nvideo/x-matroska=mpv.desktop\n\n[Added Associations]\nvideo/mp4=io.mpv.Mpv.desktop\n";
         let after = with_user_defaults(before, &chosen);
         let defaults = after.split("[Added Associations]").next().unwrap();
-        assert!(defaults.contains("audio/mpeg=dev.lapinux.MediaPlayer.desktop\n"));
-        assert!(defaults.contains("video/mp4=dev.lapinux.MediaPlayer.desktop\n"));
+        assert!(defaults.contains("audio/mpeg=dev.lapinux.Leapy.desktop\n"));
+        assert!(defaults.contains("video/mp4=dev.lapinux.Leapy.desktop\n"));
         // not ticked, so kept
         assert!(defaults.contains("video/x-matroska=mpv.desktop\n"));
         // other sections are kept as they were
@@ -389,8 +389,8 @@ mod tests {
     fn user_defaults_creates_the_section_when_missing() {
         let chosen: BTreeSet<String> = ["audio/flac"].iter().map(|s| s.to_string()).collect();
         let after = with_user_defaults("[Added Associations]\nx/y=a.desktop\n", &chosen);
-        assert!(after.ends_with("[Default Applications]\naudio/flac=dev.lapinux.MediaPlayer.desktop\n"));
-        assert_eq!(with_user_defaults("", &chosen), "[Default Applications]\naudio/flac=dev.lapinux.MediaPlayer.desktop\n");
+        assert!(after.ends_with("[Default Applications]\naudio/flac=dev.lapinux.Leapy.desktop\n"));
+        assert_eq!(with_user_defaults("", &chosen), "[Default Applications]\naudio/flac=dev.lapinux.Leapy.desktop\n");
     }
 
     #[test]

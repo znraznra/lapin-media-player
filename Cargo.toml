@@ -1,11 +1,11 @@
 [package]
-name = "lapin-ux-media-player"
+name = "leapy"
 description = "Lapin Media Player: a music library and video player on the mpv engine"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.93"
-repository = "https://github.com/znraznra/lapin-media-player"
+repository = "https://github.com/znraznra/Leapy"
 
 [dependencies]
 # The same libcosmic commit as Lapin UX, so the shared crates below and the

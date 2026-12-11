@@ -27,8 +27,8 @@ is not pitched as a copy of any other operating system.
   in `mimeapps.list` is changed. A new shared setting would first need an entry in `items()` in
   Lapin UX's `tools/lapin-ux-uninstall`.
 - Nothing leaves the computer until the user asks for it.
-- Lapin UX goes by the package name `lapin-media-player`, the program name
-  `lapin-ux-media-player` and the app ID `dev.lapinux.MediaPlayer`. Change them
+- Lapin UX goes by the package name `leapy`, the program name
+  `leapy` and the app ID `dev.lapinux.Leapy`. Change them
   only together with a change in Lapin UX.
 - Screen readers: name icon-only buttons with `.name(...)`, wrap new surfaces in
   `lapin_ux_ui::a11y::group(name, ...)`, hide decorative duplicates with

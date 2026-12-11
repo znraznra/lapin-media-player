@@ -30,10 +30,10 @@ Build and install the package, then start the player from the menu or from a ter
 ```sh
 cd packaging/arch
 makepkg -si
-lapin-media-player
+leapy
 ```
 
-Starting it from a terminal shows the messages the player prints, which helps with a bug report. Keep your settings folder in mind: `~/.config/dev.lapinux.MediaPlayer` is the only place the player writes.
+Starting it from a terminal shows the messages the player prints, which helps with a bug report. Keep your settings folder in mind: `~/.config/dev.lapinux.Leapy` is the only place the player writes.
 
 ## What still needs a real display
 

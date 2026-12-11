@@ -2,7 +2,7 @@
 //! Media keys and the desktop's "now playing" controls (MPRIS), plus a logind
 //! idle/sleep inhibitor while something plays. The shell, lock screen and any
 //! `playerctl` talk to the player through the session bus name
-//! `org.mpris.MediaPlayer2.dev.lapinux.MediaPlayer`; nothing here writes a
+//! `org.mpris.MediaPlayer2.dev.lapinux.Leapy`; nothing here writes a
 //! shared setting.
 
 use std::collections::HashMap;
@@ -119,7 +119,7 @@ impl Root {
     }
     #[zbus(property)]
     fn desktop_entry(&self) -> String {
-        "dev.lapinux.MediaPlayer".into()
+        "dev.lapinux.Leapy".into()
     }
     #[zbus(property)]
     fn supported_uri_schemes(&self) -> Vec<String> {
@@ -238,7 +238,7 @@ async fn serve(mut out: futures::channel::mpsc::Sender<Cmd>) {
     let path = "/org/mpris/MediaPlayer2";
     let built = async {
         zbus::connection::Builder::session()?
-            .name("org.mpris.MediaPlayer2.dev.lapinux.MediaPlayer")?
+            .name("org.mpris.MediaPlayer2.dev.lapinux.Leapy")?
             .serve_at(path, Root { cmds: tx.clone() })?
             .serve_at(path, Player { cmds: tx, state: state.clone() })?
             .build()
@@ -299,7 +299,7 @@ async fn serve(mut out: futures::channel::mpsc::Sender<Cmd>) {
 }
 
 pub fn subscription() -> Subscription<Cmd> {
-    Subscription::run_with("lapin-ux-media-player-mpris", |_| {
+    Subscription::run_with("leapy-mpris", |_| {
         stream::channel(16, |out: futures::channel::mpsc::Sender<Cmd>| async move {
             serve(out).await;
             std::future::pending::<()>().await;
