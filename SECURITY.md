@@ -50,7 +50,7 @@ These parts handle data from outside the player, so reports about them are espec
 - the **mpv socket** and the engine: a way for another local program to take control of playback or change mpv settings
 - **station directory and logo downloads**: a response that makes the player run something, write outside its own folder, or fetch more than it was asked to
 - **MPRIS and media keys** on the session bus: a message from another program that does more than control playback
-- the **settings and data files** in `~/.config/dev.lapinux.MediaPlayer`, for example stream keys or private addresses being written where other people can read them
+- the **settings and data files** in `~/.config/dev.lapinux.Leapy`, for example stream keys or private addresses being written where other people can read them
 - the **video path**, including the experimental route that sends video straight to the screen
 
 ## What doesn't

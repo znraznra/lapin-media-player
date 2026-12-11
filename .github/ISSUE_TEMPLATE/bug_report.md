@@ -23,4 +23,4 @@ labels: bug
 **Screenshot**
 
 **Terminal output**
-<!-- Start the player from a terminal (`lapin-ux-media-player`), reproduce the problem, and paste the lines printed around it. -->
+<!-- Start the player from a terminal (`leapy`), reproduce the problem, and paste the lines printed around it. -->

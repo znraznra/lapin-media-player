@@ -2,7 +2,7 @@
 Type=Application
 Name=Media Player
 Comment=The video window the player opens when it cannot show video inside its own window
-Exec=lapin-ux-media-player
-Icon=dev.lapinux.MediaPlayer
+Exec=leapy
+Icon=dev.lapinux.Leapy
 NoDisplay=true
-StartupWMClass=dev.lapinux.MediaPlayer.Video
+StartupWMClass=dev.lapinux.Leapy.Video

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The music engine. Music, radio and the video fallback play through libmpv in
 //! this process (see `video::audio_subscription`), so no separate `mpv` program
-//! runs. libmpv reads `~/.config/dev.lapinux.MediaPlayer/mpv/` only, never the
+//! runs. libmpv reads `~/.config/dev.lapinux.Leapy/mpv/` only, never the
 //! user's own mpv settings. This file holds the commands and events both engines
 //! share.
 
@@ -156,7 +156,7 @@ impl Engine {
 }
 
 pub fn config_dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("dev.lapinux.MediaPlayer")
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("dev.lapinux.Leapy")
 }
 
 pub(crate) fn property(name: &str, data: &Value) -> Vec<Event> {

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg" alt="Lapin Media Player icon: a play button on an indigo film strip" width="128" height="128">
+  <img src="data/icons/hicolor/scalable/apps/dev.lapinux.Leapy.svg" alt="Lapin Media Player icon: a play button on an indigo film strip" width="128" height="128">
 </p>
 
 <h1 align="center">Lapin Media Player</h1>
@@ -56,7 +56,7 @@ makepkg -si
 `makepkg -s` installs what the build and the player need.
 
 - **Coming from an older Lapin UX?** Builds of Lapin UX from before the player moved here include it. Update Lapin UX first, since its new build leaves the player out, and then install this package.
-- **Want it gone?** Run `sudo pacman -R lapin-media-player`. Your settings stay in `~/.config/dev.lapinux.MediaPlayer`.
+- **Want it gone?** Run `sudo pacman -R leapy`. Your settings stay in `~/.config/dev.lapinux.Leapy`.
 - **Something broke?** The [test checklist](TESTING.md) says what to check, then [open an issue](https://github.com/znraznra/Leapy/issues/new/choose).
 
 ## Keyboard shortcuts

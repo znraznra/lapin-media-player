@@ -1,19 +1,19 @@
-# Default audio and video apps, shipped by lapin-media-player for every
+# Default audio and video apps, shipped by leapy for every
 # desktop. The user's own ~/.config/mimeapps.list still wins over it.
 # Written by Lapin Media Player from Settings > File types.
 [Default Applications]
-audio/mpeg=dev.lapinux.MediaPlayer.desktop
-audio/flac=dev.lapinux.MediaPlayer.desktop
-audio/ogg=dev.lapinux.MediaPlayer.desktop
-audio/x-wav=dev.lapinux.MediaPlayer.desktop
-audio/mp4=dev.lapinux.MediaPlayer.desktop
-audio/aac=dev.lapinux.MediaPlayer.desktop
-audio/opus=dev.lapinux.MediaPlayer.desktop
-audio/x-vorbis+ogg=dev.lapinux.MediaPlayer.desktop
-video/mp4=dev.lapinux.MediaPlayer.desktop
-video/x-matroska=dev.lapinux.MediaPlayer.desktop
-video/webm=dev.lapinux.MediaPlayer.desktop
-video/quicktime=dev.lapinux.MediaPlayer.desktop
-video/x-msvideo=dev.lapinux.MediaPlayer.desktop
-audio/x-mpegurl=dev.lapinux.MediaPlayer.desktop
-audio/x-scpls=dev.lapinux.MediaPlayer.desktop
+audio/mpeg=dev.lapinux.Leapy.desktop
+audio/flac=dev.lapinux.Leapy.desktop
+audio/ogg=dev.lapinux.Leapy.desktop
+audio/x-wav=dev.lapinux.Leapy.desktop
+audio/mp4=dev.lapinux.Leapy.desktop
+audio/aac=dev.lapinux.Leapy.desktop
+audio/opus=dev.lapinux.Leapy.desktop
+audio/x-vorbis+ogg=dev.lapinux.Leapy.desktop
+video/mp4=dev.lapinux.Leapy.desktop
+video/x-matroska=dev.lapinux.Leapy.desktop
+video/webm=dev.lapinux.Leapy.desktop
+video/quicktime=dev.lapinux.Leapy.desktop
+video/x-msvideo=dev.lapinux.Leapy.desktop
+audio/x-mpegurl=dev.lapinux.Leapy.desktop
+audio/x-scpls=dev.lapinux.Leapy.desktop

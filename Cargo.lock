@@ -2941,7 +2941,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lapin-ux-media-player"
+name = "leapy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
