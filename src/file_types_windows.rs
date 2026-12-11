@@ -24,9 +24,9 @@ use crate::formats;
 /// The player's name in Windows' list of apps and in the file type descriptions.
 const APP_NAME: &str = "Lapin Media Player";
 /// The name the player registers under in Default apps.
-const REGISTERED_NAME: &str = "dev.lapinux.MediaPlayer";
+const REGISTERED_NAME: &str = "dev.lapinux.Leapy";
 /// Where the player's registration lives, under the person's own user hive.
-const CAPABILITIES: &str = "Software\\dev.lapinux.MediaPlayer\\Capabilities";
+const CAPABILITIES: &str = "Software\\dev.lapinux.Leapy\\Capabilities";
 
 /// The icon for each type, as a multi-size .ico made by
 /// packaging/windows/make-file-icons.sh from the Linux icon set.
@@ -67,7 +67,7 @@ fn open_command(exe: &std::path::Path) -> String {
 /// The folder the icons are written to, in the player's own local data folder.
 fn icon_dir() -> Result<PathBuf, String> {
     dirs::data_local_dir()
-        .map(|d| d.join("lapin-media-player").join("icons"))
+        .map(|d| d.join("leapy").join("icons"))
         .ok_or_else(|| "Could not find the local app data folder. Nothing was changed.".to_string())
 }
 
@@ -200,7 +200,7 @@ pub fn apply(chosen: &[String]) -> Result<(), String> {
 
     if wanted.is_empty() {
         delete_value("Software\\RegisteredApplications", REGISTERED_NAME)?;
-        delete_tree("Software\\dev.lapinux.MediaPlayer")?;
+        delete_tree("Software\\dev.lapinux.Leapy")?;
     } else {
         set_text(CAPABILITIES, "ApplicationName", APP_NAME)?;
         set_text(CAPABILITIES, "ApplicationDescription", "The player for the audio and video you choose.")?;
@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn names_follow_the_type() {
         assert_eq!(icon_name("audio/x-vorbis+ogg"), "audio-x-vorbis+ogg.ico");
-        assert_eq!(prog_id(".mp3"), "dev.lapinux.MediaPlayer.mp3");
+        assert_eq!(prog_id(".mp3"), "dev.lapinux.Leapy.mp3");
         assert_eq!(open_command(std::path::Path::new(r"C:\Program Files\LMP\lmp.exe")), "\"C:\\Program Files\\LMP\\lmp.exe\" \"%1\"");
     }
 }

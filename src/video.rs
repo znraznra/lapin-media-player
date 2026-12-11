@@ -698,7 +698,7 @@ impl Player {
                 ]);
                 // Only Wayland windows have an app ID; mpv refuses the option elsewhere.
                 #[cfg(unix)]
-                opts.push(("wayland-app-id", "dev.lapinux.MediaPlayer.Video".into()));
+                opts.push(("wayland-app-id", "dev.lapinux.Leapy.Video".into()));
             } else {
                 opts.push(("vo", "libmpv".into()));
             }
@@ -1208,7 +1208,7 @@ pub fn subscription(gpu: bool, card: bool, size: Arc<AtomicU64>, full: Arc<Atomi
 /// The music engine as an iced subscription: libmpv in this process, playing
 /// the sound of music and radio, with a video's own window as the fallback.
 pub fn audio_subscription() -> Subscription<Event> {
-    Subscription::run_with("lapin-ux-media-player-mpv", |_| {
+    Subscription::run_with("leapy-mpv", |_| {
         stream::channel(64, |mut sink: futures::channel::mpsc::Sender<Event>| async move {
             use futures::SinkExt;
             let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();

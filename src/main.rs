@@ -61,7 +61,7 @@ use menus::{Menu, MenuId};
 
 use library::{Kind, Station, Track};
 
-const APP_ID: &str = "dev.lapinux.MediaPlayer";
+const APP_ID: &str = "dev.lapinux.Leapy";
 /// The action a second launch sends to the running copy, with the files it names.
 const OPEN_ACTION: &str = "open";
 
@@ -4325,7 +4325,7 @@ fn set_window_rect(x: f32, y: f32, size: Size) -> bool {
 fn another_instance_running() -> bool {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name: Vec<u16> = "Local\\dev.lapinux.MediaPlayer".encode_utf16().chain(std::iter::once(0)).collect();
+    let name: Vec<u16> = "Local\\dev.lapinux.Leapy".encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: `name` is a NUL-terminated UTF-16 string that lives across the call.
     // The handle is not closed: the lock is held until the process exits.
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
@@ -4336,7 +4336,7 @@ fn another_instance_running() -> bool {
 }
 
 fn main() -> cosmic::iced::Result {
-    lapin_ux_core::crash::install("lapin-ux-media-player");
+    lapin_ux_core::crash::install("leapy");
     #[cfg(not(unix))]
     {
         if another_instance_running() {

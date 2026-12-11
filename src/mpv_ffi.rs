@@ -258,7 +258,7 @@ fn library_names() -> Vec<String> {
     }
     // the Linux package installs its libmpv here
     if cfg!(unix) && !cfg!(target_os = "macos") {
-        found.extend(names.iter().map(|n| format!("/usr/lib/lapin-media-player/lib/{n}")));
+        found.extend(names.iter().map(|n| format!("/usr/lib/leapy/lib/{n}")));
     }
     found.extend(names.iter().map(|n| n.to_string()));
     found

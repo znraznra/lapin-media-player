@@ -3506,7 +3506,29 @@ name = "lapin-ux-core-shim"
 version = "0.1.0"
 
 [[package]]
-name = "lapin-ux-media-player"
+name = "lapin-ux-ui"
+version = "0.1.0"
+source = "git+https://github.com/znraznra/lapin-ux?rev=3fa1836c1cbd5777f89a02c44f41e5ee7f521388#3fa1836c1cbd5777f89a02c44f41e5ee7f521388"
+dependencies = [
+ "iced_accessibility",
+ "libcosmic",
+]
+
+[[package]]
+name = "lapin-ux-ui-shim"
+version = "0.1.0"
+dependencies = [
+ "cosmic-shim",
+]
+
+[[package]]
+name = "lazy_static"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "leapy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -3534,28 +3556,6 @@ dependencies = [
  "winres",
  "zbus",
 ]
-
-[[package]]
-name = "lapin-ux-ui"
-version = "0.1.0"
-source = "git+https://github.com/znraznra/lapin-ux?rev=3fa1836c1cbd5777f89a02c44f41e5ee7f521388#3fa1836c1cbd5777f89a02c44f41e5ee7f521388"
-dependencies = [
- "iced_accessibility",
- "libcosmic",
-]
-
-[[package]]
-name = "lapin-ux-ui-shim"
-version = "0.1.0"
-dependencies = [
- "cosmic-shim",
-]
-
-[[package]]
-name = "lazy_static"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lebe"

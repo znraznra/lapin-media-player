@@ -6,11 +6,11 @@
 
 Music, radio and the video fallback play through libmpv inside the player, on a thread of their own (`lapin-audio`). No separate `mpv` program runs, so none appears in the system's process list, and no leftover `mpv` survives when the player is force-quit. Reasons:
 
-- libmpv is loaded when the player starts (`src/mpv_ffi.rs`), not linked at build time, so building the player needs no libmpv files. On Windows the release ships `libmpv-2.dll` next to the program. On Linux the package builds libmpv from mpv 0.42.0 source as a library only, so no mpv program or desktop entry is installed; it lives in `/usr/lib/lapin-media-player/lib`, which the loader also searches.
+- libmpv is loaded when the player starts (`src/mpv_ffi.rs`), not linked at build time, so building the player needs no libmpv files. On Windows the release ships `libmpv-2.dll` next to the program. On Linux the package builds libmpv from mpv 0.42.0 source as a library only, so no mpv program or desktop entry is installed; it lives in `/usr/lib/leapy/lib`, which the loader also searches.
 - A codec crash inside libmpv now closes the whole window, not only playback. This is the accepted trade-off for running a single player process.
-- libmpv runs with `config-dir=~/.config/dev.lapinux.MediaPlayer/mpv`, so the user's own mpv settings are never read or changed. `~/.config/mpv/mpv.conf` is read only when you press "Copy my mpv settings" (see Settings).
+- libmpv runs with `config-dir=~/.config/dev.lapinux.Leapy/mpv`, so the user's own mpv settings are never read or changed. `~/.config/mpv/mpv.conf` is read only when you press "Copy my mpv settings" (see Settings).
 
-When libmpv cannot start video in the window, video falls back to a separate libmpv window (`--wayland-app-id=dev.lapinux.MediaPlayer.Video`), with a notice.
+When libmpv cannot start video in the window, video falls back to a separate libmpv window (`--wayland-app-id=dev.lapinux.Leapy.Video`), with a notice.
 
 
 ## Video in the window

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg" alt="Lapin Media Player icon: a play button on an indigo film strip" width="128" height="128">
+  <img src="data/icons/hicolor/scalable/apps/dev.lapinux.Leapy.svg" alt="Leapy icon: a play button on an indigo film strip" width="128" height="128">
 </p>
 
-<h1 align="center">Lapin Media Player</h1>
+<h1 align="center">Leapy</h1>
 
 <p align="center">
   <b>Music and video that play offline, with internet radio when you ask for it.</b><br>
@@ -15,7 +15,7 @@
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e">
   <img alt="Engine: mpv" src="https://img.shields.io/badge/engine-mpv-6a3d9a">
   <img alt="Platform: Arch Linux" src="https://img.shields.io/badge/platform-Arch%20Linux-1793d1">
-  <a href="https://raw.githubusercontent.com/znraznra/lapin-media-player/badges/coderabbit.json" title="The number of CodeRabbit reviews, as text"><img alt="Reviewed by CodeRabbit. The link opens the current number of reviews as text." src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fznraznra%2Flapin-media-player%2Fbadges%2Fcoderabbit.json"></a>
+  <a href="https://raw.githubusercontent.com/znraznra/Leapy/badges/coderabbit.json" title="The number of CodeRabbit reviews, as text"><img alt="Reviewed by CodeRabbit. The link opens the current number of reviews as text." src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fznraznra%2FLeapy%2Fbadges%2Fcoderabbit.json"></a>
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-Lapin Media Player keeps your music library, plays video inside its own window and tunes in to internet radio stations you choose. The mpv engine does the playing, and the player keeps its own mpv settings, so your own mpv setup stays as it is. It lives in its own repository so it can be updated apart from the rest of Lapin UX, and Lapin UX does not install it for you.
+Leapy keeps your music library, plays video inside its own window and tunes in to internet radio stations you choose. The mpv engine does the playing, and the player keeps its own mpv settings, so your own mpv setup stays as it is. It lives in its own repository so it can be updated apart from the rest of Lapin UX, and Lapin UX does not install it for you.
 
 > **Preview.** Everything listed below is built. Most of the work left is checking it on real hardware: the audio equaliser and gapless playback are built and wait for a test with a real display and speakers. See the [roadmap](docs/ROADMAP.md) and the [testing status](docs/technical/testing-status.md).
 
@@ -48,16 +48,16 @@ Nothing leaves your computer until you ask for it. The player goes online only w
 You need Arch Linux or an Arch-based distribution. Prebuilt packages aren't published yet, so build the package yourself:
 
 ```sh
-git clone https://github.com/znraznra/lapin-media-player.git
-cd lapin-media-player/packaging/arch
+git clone https://github.com/znraznra/Leapy.git
+cd Leapy/packaging/arch
 makepkg -si
 ```
 
 `makepkg -s` installs what the build and the player need.
 
 - **Coming from an older Lapin UX?** Builds of Lapin UX from before the player moved here include it. Update Lapin UX first, since its new build leaves the player out, and then install this package.
-- **Want it gone?** Run `sudo pacman -R lapin-media-player`. Your settings stay in `~/.config/dev.lapinux.MediaPlayer`.
-- **Something broke?** The [test checklist](TESTING.md) says what to check, then [open an issue](https://github.com/znraznra/lapin-media-player/issues/new/choose).
+- **Want it gone?** Run `sudo pacman -R leapy`. Your settings stay in `~/.config/dev.lapinux.Leapy`.
+- **Something broke?** The [test checklist](TESTING.md) says what to check, then [open an issue](https://github.com/znraznra/Leapy/issues/new/choose).
 
 ## Keyboard shortcuts
 
@@ -101,11 +101,11 @@ The title bar label, the slider widgets and the crash log come from the `lapin-u
 ## Get involved
 
 - **Help:** read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
-- **Ask:** use the [issue templates](https://github.com/znraznra/lapin-media-player/issues/new/choose) for bugs and feature requests.
+- **Ask:** use the [issue templates](https://github.com/znraznra/Leapy/issues/new/choose) for bugs and feature requests.
 - **Security:** please report problems privately, as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Copyright © 2026 Znra. Lapin Media Player is released under GPL-3.0-only, the same licence as the Lapin UX crates it builds on. The full text is in [LICENSE](LICENSE). Third-party parts keep their own licences. [CREDITS.md](CREDITS.md) lists them, along with the trademark notices.
+Copyright © 2026 Znra. Leapy is released under GPL-3.0-only, the same licence as the Lapin UX crates it builds on. The full text is in [LICENSE](LICENSE). Third-party parts keep their own licences. [CREDITS.md](CREDITS.md) lists them, along with the trademark notices.
 
-Lapin Media Player is an independent project, not affiliated with or endorsed by Microsoft. It ships no Microsoft logos, artwork or proprietary fonts.
+Leapy is an independent project, not affiliated with or endorsed by Microsoft. It ships no Microsoft logos, artwork or proprietary fonts.

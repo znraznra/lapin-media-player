@@ -92,7 +92,7 @@ pub fn app(size: u16) -> theme_icon::Icon {
     theme_icon::icon(theme_icon::from_svg_bytes(APP_ICON)).size(size)
 }
 
-const APP_ICON: &[u8] = include_bytes!("../data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg");
+const APP_ICON: &[u8] = include_bytes!("../data/icons/hicolor/scalable/apps/dev.lapinux.Leapy.svg");
 
 pub fn icon(name: &str, size: u16) -> theme_icon::Icon {
     get(name).icon().size(size)

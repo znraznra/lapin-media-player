@@ -11,12 +11,12 @@
 # in the player's own folder, so the system's mpv package is not needed and no
 # mpv program shows up in the application menu.
 
-pkgname=lapin-media-player
+pkgname=leapy
 pkgver=0.1.0.r0.g0000000
 pkgrel=1
 pkgdesc="Lapin Media Player: a music library, radio and video player that works offline"
 arch=('x86_64' 'aarch64')
-url="https://github.com/znraznra/lapin-media-player"
+url="https://github.com/znraznra/Leapy"
 license=('GPL-3.0-only' 'GPL-2.0-or-later AND LGPL-2.1-or-later')
 depends=(
     # libmpv's runtime libraries, the same set the mpv package needs
@@ -42,7 +42,7 @@ backup=('usr/share/applications/mimeapps.list')
 
 _src="$startdir/../.."
 _mpv=0.42.0
-_libmpv_prefix=/usr/lib/lapin-media-player
+_libmpv_prefix=/usr/lib/leapy
 
 source=("mpv-$_mpv::git+https://github.com/mpv-player/mpv.git#tag=v$_mpv")
 sha256sums=('SKIP')
@@ -160,11 +160,13 @@ check() {
 
 package() {
     cd "$_src"
-    install -Dm755 "$srcdir/target/release/lapin-ux-media-player" "$pkgdir/usr/bin/lapin-ux-media-player"
-    install -Dm644 -t "$pkgdir/usr/share/applications" data/dev.lapinux.MediaPlayer.desktop
+    install -Dm755 "$srcdir/target/release/leapy" "$pkgdir/usr/bin/leapy"
+    install -Dm644 -t "$pkgdir/usr/share/applications" data/dev.lapinux.Leapy.desktop
     # Hidden from menus: gives the fallback video window the same taskbar icon
-    install -Dm644 -t "$pkgdir/usr/share/applications" data/dev.lapinux.MediaPlayer.Video.desktop
-    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg
+    install -Dm644 -t "$pkgdir/usr/share/applications" data/dev.lapinux.Leapy.Video.desktop
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/icons/hicolor/scalable/apps/dev.lapinux.Leapy.svg
+    # File icons, one per MIME type, named as the desktop looks them up (audio/mpeg is audio-mpeg.svg)
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/mimetypes" data/icons/hicolor/scalable/mimetypes/*.svg
     # Default audio and video apps for every desktop (lowest priority: the user's own mimeapps.list wins)
     install -Dm644 -t "$pkgdir/usr/share/applications" data/mimeapps.list
     # libmpv for the player alone, in its own folder

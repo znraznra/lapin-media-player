@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <filter id="sheet" x="-25%" y="-10%" width="150%" height="125%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4.5" flood-color="#1d2b3a" flood-opacity="0.18"/>
+    </filter>
+    <filter id="lift" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#1d2b3a" flood-opacity="0.22"/>
+    </filter>
+    <filter id="ear" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="-2" dy="2" stdDeviation="2.5" flood-color="#1d2b3a" flood-opacity="0.16"/>
+    </filter>
+    <linearGradient id="acc" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a90f7"/><stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <path filter="url(#sheet)" fill="#ffffff"
+        d="M52 10 H172 L212 50 V238 Q212 246 204 246 H52 Q44 246 44 238 V18 Q44 10 52 10 Z"/>
+  <path filter="url(#ear)" fill="#e7ebf0"
+        d="M172 10 V44 Q172 50 178 50 H212 Z"/>
+  <path d="M72 11 V245 M184 51 V245" stroke="#dde2e8" stroke-width="2"/>
+  <rect x="51.5" y="20.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="39.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="59.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="59.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="78.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="78.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="98.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="98.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="117.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="117.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="137.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="137.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="156.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="156.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="176.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="176.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="195.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="195.5" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="51.5" y="215.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <rect x="191.5" y="215.0" width="13" height="13" rx="2.5" fill="#dde2e8"/>
+  <circle cx="128.0" cy="116" r="46" fill="url(#acc)" filter="url(#lift)"/>
+  <path fill="#ffffff" d="M116.0 95 Q116.0 88 122.0 91.5
+        L150.0 112 Q156.0 116 150.0 120
+        L122.0 140.5 Q116.0 144 116.0 137 Z"/>
+  <text x="128.0" y="212" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-weight="800" font-size="26" fill="#4a5462" text-anchor="middle">MOV</text>
+</svg>
