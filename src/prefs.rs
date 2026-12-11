@@ -144,12 +144,52 @@ fn next_of(list: &[(&str, &str)], name: &str) -> String {
 /// The system's page for choosing which graphics card a program gets.
 #[cfg(windows)]
 fn open_graphics_settings() {
+    open_system_page("ms-settings:display-advancedgraphics");
+}
+
+/// Opens a page of the system's Settings. False when it could not be opened.
+#[cfg(windows)]
+fn open_system_page(address: &str) -> bool {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
-    let (verb, page) = (wide("open"), wide("ms-settings:display-advancedgraphics"));
+    let (verb, page) = (wide("open"), wide(address));
     // SAFETY: both strings are NUL-terminated and live across the call.
-    unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), page.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    let done = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), page.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    // by this call's own rule, a result above 32 is success
+    done as isize > 32
+}
+
+/// What File types says it does. Linux sets the defaults itself.
+#[cfg(not(windows))]
+const FORMATS_NOTE: &str = "Tick the file types Leapy should open by default. Apply makes them the defaults for every desktop, and asks for an administrator password only to write the shared defaults file.";
+/// Here the system keeps the choice of default for the person, so Apply can only lead there.
+#[cfg(windows)]
+const FORMATS_NOTE: &str = "Tick the file types Leapy should offer to open, then press Apply. Settings opens on Leapy's page: click each type there and choose Leapy. The system doesn't let a program make that choice for you.";
+
+#[cfg(not(windows))]
+const FORMATS_APPLYING: &str = "Asking for the administrator password…";
+#[cfg(windows)]
+const FORMATS_APPLYING: &str = "Adding the ticked types…";
+
+/// What to say once Apply has written the ticked types.
+#[cfg(not(windows))]
+fn formats_applied(_none_ticked: bool) -> String {
+    "Saved. The file types you ticked now open in Leapy.".into()
+}
+
+/// Opens Leapy's own page under Default apps, where the person makes the choice.
+#[cfg(windows)]
+fn formats_applied(none_ticked: bool) -> String {
+    if none_ticked {
+        return "Removed. Leapy no longer offers to open any file type.".into();
+    }
+    let page = format!("ms-settings:defaultapps?registeredAppUser={}", crate::file_types_windows::REGISTERED_NAME);
+    if open_system_page(&page) {
+        "Not finished yet: in the Settings window, click each file type and choose Leapy.".into()
+    } else {
+        "Settings did not open. Open Settings > Apps > Default apps > Leapy and choose Leapy for each file type.".into()
+    }
 }
 
 fn heading<'a>(label: &'static str) -> Element<'a, Message> {
@@ -680,7 +720,7 @@ impl App {
                 }
                 self.prefs.applying = true;
                 let chosen = self.settings.file_types.clone();
-                self.prefs.formats_status = Some("Asking for the administrator password…".into());
+                self.prefs.formats_status = Some(FORMATS_APPLYING.into());
                 return Task::future(async move {
                     let result = tokio::task::spawn_blocking(move || crate::formats::apply(&chosen)).await.unwrap_or_else(|e| Err(e.to_string()));
                     cosmic::Action::App(Message::Pref(Msg::FormatsApplied(result)))
@@ -689,7 +729,7 @@ impl App {
             Msg::FormatsApplied(result) => {
                 self.prefs.applying = false;
                 self.prefs.formats_status = Some(match result {
-                    Ok(()) => "Saved. The file types you ticked now open in Leapy.".into(),
+                    Ok(()) => formats_applied(self.settings.file_types.is_empty()),
                     Err(why) => why,
                 });
             }
@@ -886,7 +926,7 @@ impl App {
         let total = self.prefs.formats.len();
         let mut out = vec![heading("Opened by default")];
         out.push(note(format!(
-            "Tick the file types Leapy should open by default. Apply makes them the defaults for every desktop, and asks for an administrator password only to write the shared defaults file. {} of {total} ticked.",
+            "{FORMATS_NOTE} {} of {total} ticked.",
             chosen.len()
         )));
         out.push(setting(

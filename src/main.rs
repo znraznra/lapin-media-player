@@ -34,6 +34,9 @@ mod engine;
 mod edge;
 mod formats;
 #[cfg(windows)]
+#[path = "handover_windows.rs"]
+mod handover;
+#[cfg(windows)]
 mod file_types_windows;
 mod icons;
 mod info;
@@ -234,6 +237,9 @@ const DRAWER_RIGHT: f32 = 12.0 + 30.0 + 4.0;
 /// player's: it keeps mute and the volume slider, and leaves the output device
 /// and queue buttons to the View menu.
 const NARROW_WIDTH: f32 = 900.0;
+/// Windows: files opened from outside this close together are one selection.
+#[cfg(windows)]
+const OPENED_TOGETHER: std::time::Duration = std::time::Duration::from_secs(2);
 /// How many of the most played songs the Made for You list holds.
 const MOST_PLAYED: usize = 25;
 const TUNES: [video::Tune; 4] = [video::Tune::SubDelay, video::Tune::AudioDelay, video::Tune::SubScale, video::Tune::SubPos];
@@ -912,6 +918,9 @@ struct App {
     marquee_wait: [u16; 2],
     /// The queue from the command line starts once both engines have answered.
     begun: bool,
+    /// Windows: when files were last opened from outside the window.
+    #[cfg(windows)]
+    opened_at: Option<std::time::Instant>,
     /// Newest picture from the video engine.
     frame: Option<video::Picture>,
     /// Keeps the shown picture on the graphics card.
@@ -1552,6 +1561,10 @@ impl App {
             return;
         }
         self.begun = true;
+        #[cfg(windows)]
+        if !self.start.is_empty() {
+            self.opened_at = Some(std::time::Instant::now());
+        }
         for target in std::mem::take(&mut self.start) {
             let p = Path::new(&target);
             let item = Item::new(p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(target.clone()), String::new(), target.clone(), library::kind_of(p).unwrap_or(Kind::Audio));
@@ -2675,6 +2688,10 @@ impl App {
     /// startup files still waiting to load must not join it later. A launch
     /// that names nothing playable changes nothing.
     fn forwarded(&mut self, targets: Vec<String>) {
+        #[cfg(windows)]
+        if self.handed_over(&targets) {
+            return;
+        }
         let items = items_for_targets(expand_playlists(targets.iter().map(|a| open_target(a)).collect()));
         if items.is_empty() {
             self.notice = Some("Nothing that was opened can be played.".into());
@@ -2683,6 +2700,30 @@ impl App {
         self.start.clear();
         self.station = None;
         self.play_list(items, 0);
+    }
+
+    /// Windows: brings the window forward, and keeps together files picked
+    /// together, which arrive from one launch each. True when that is all.
+    #[cfg(windows)]
+    fn handed_over(&mut self, targets: &[String]) -> bool {
+        raise_window();
+        if targets.is_empty() {
+            return true;
+        }
+        // not playing yet: they join what this copy was started with
+        if !self.begun {
+            self.start.extend_from_slice(targets);
+            return true;
+        }
+        let now = std::time::Instant::now();
+        let together = self.opened_at.replace(now).is_some_and(|at| now.duration_since(at) < OPENED_TOGETHER);
+        if together {
+            let items = items_for_targets(expand_playlists(targets.to_vec()));
+            if !items.is_empty() {
+                self.queue_items(items, false);
+            }
+        }
+        together
     }
 
     /// Plays what was dropped on the window, or adds it to the queue when it
@@ -3751,6 +3792,8 @@ impl cosmic::Application for App {
             marquee_overflow: [0.0; 2],
             marquee_wait: [0; 2],
             begun: false,
+            #[cfg(windows)]
+            opened_at: None,
             frame: None,
             frame_held: None,
             frame_sent: 0,
@@ -3860,6 +3903,9 @@ impl cosmic::Application for App {
         }
         // a change in the library folders reads the library again
         subs.push(folder_watch::subscription(self.settings.roots()).map(|()| Message::LibraryChanged));
+        // files opened while the player is running arrive from the launch that named them
+        #[cfg(windows)]
+        subs.push(handover::subscription().map(Message::Forwarded));
         // Ctrl and Shift held down choose several rows, and the pointer's place is kept for menus
         subs.push(cosmic::iced::event::listen_with(input_message));
         // a track row under the pointer, or a drag from one, follows the pointer
@@ -4343,7 +4389,7 @@ fn set_window_rect(x: f32, y: f32, size: Size) -> bool {
 }
 /// Whether another copy of the player already holds its lock. The lock is a named
 /// mutex that stays open until this process exits. Linux gets the same rule from
-/// libcosmic; on Windows a second copy only exits, it does not hand over its files.
+/// libcosmic; on Windows the second copy passes its files over (`handover`) and exits.
 #[cfg(not(unix))]
 fn another_instance_running() -> bool {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
@@ -4358,12 +4404,33 @@ fn another_instance_running() -> bool {
     unsafe { GetLastError() == ERROR_ALREADY_EXISTS }
 }
 
+/// Brings the main window to the front, restoring it if it was minimised.
+#[cfg(windows)]
+fn raise_window() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    let Some(hwnd) = main_hwnd() else { return };
+    // SAFETY: `hwnd` is a live window and the calls take no pointers.
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd);
+    }
+}
+
+/// The files and addresses this launch was given.
+fn launch_files() -> Vec<String> {
+    std::env::args().skip(1).map(|a| launch_path(open_target(&a))).collect()
+}
+
 fn main() -> cosmic::iced::Result {
     lapin_ux_core::crash::install("leapy");
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
         if another_instance_running() {
-            eprintln!("Leapy is already running.");
+            if !handover::send(&launch_files()) {
+                eprintln!("Leapy is already running, and did not take the files.");
+            }
             return Ok(());
         }
     }
@@ -4373,7 +4440,7 @@ fn main() -> cosmic::iced::Result {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .log_internal_errors(false)
         .init();
-    let files: Vec<String> = std::env::args().skip(1).map(|a| launch_path(open_target(&a))).collect();
+    let files = launch_files();
     // A launch with files is forwarded to the running copy, which plays them;
     // a launch without any just brings that copy's window forward.
     let launch = Launch { action: (!files.is_empty()).then(|| OPEN_ACTION.to_string()), files };

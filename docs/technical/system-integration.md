@@ -32,7 +32,11 @@ The package installs a file icon for each audio, video and subtitle MIME type it
 
 ## Windows file types
 
-On Windows, Apply in File types registers the player with Windows for the ticked types. It writes one ProgID per type under the person's `HKEY_CURRENT_USER\Software\Classes` (its command and its icon), adds the player to each ticked ending's `OpenWithProgids`, and lists the player under `HKEY_CURRENT_USER\Software\RegisteredApplications` so it appears in Settings > Apps > Default apps. Unticked types are removed again. The icons are written to `%LOCALAPPDATA%\leapy\icons`. Windows keeps the final choice of default app, so the person still picks the player there. The icons are made from the Linux set by `packaging/windows/make-file-icons.sh`.
+On Windows, Apply in File types registers the player with Windows for the ticked types. It writes one ProgID per type under the person's `HKEY_CURRENT_USER\Software\Classes` (its command and its icon), adds the player to each ticked ending's `OpenWithProgids`, and lists the player under `HKEY_CURRENT_USER\Software\RegisteredApplications` so it appears in Settings > Apps > Default apps. Unticked types are removed again. The icons are written to `%LOCALAPPDATA%\leapy\icons`. Windows keeps the final choice of default app and lets no program set it, so Apply then opens the player's own page there (`ms-settings:defaultapps?registeredAppUser=dev.lapinux.Leapy`), where the person picks the player for each type, and the page in the player says so. The icons are made from the Linux set by `packaging/windows/make-file-icons.sh`.
+
+## Windows: one copy
+
+Only one copy runs, held by the named mutex `Local\dev.lapinux.Leapy`. A second launch passes its files and addresses to the first over a named pipe for that sign-in session (`src/handover_windows.rs`) and ends; the first plays them and comes to the front. Files picked together arrive from one launch each, so those that come within 2 seconds of one another join the queue instead of replacing it. A launch with no files only brings the window forward.
 
 ## App icon
 

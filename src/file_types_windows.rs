@@ -24,7 +24,7 @@ use crate::formats;
 /// The player's name in Windows' list of apps and in the file type descriptions.
 const APP_NAME: &str = "Leapy";
 /// The name the player registers under in Default apps.
-const REGISTERED_NAME: &str = "dev.lapinux.Leapy";
+pub const REGISTERED_NAME: &str = "dev.lapinux.Leapy";
 /// Where the player's registration lives, under the person's own user hive.
 const CAPABILITIES: &str = "Software\\dev.lapinux.Leapy\\Capabilities";
 
