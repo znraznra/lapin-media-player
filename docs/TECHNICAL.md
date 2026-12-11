@@ -22,7 +22,7 @@ Nothing leaves the computer until the user asks. Playing a station, typing a web
 
 ## Files the player writes
 
-Everything is kept in `~/.config/dev.lapinux.MediaPlayer`.
+Everything is kept in `~/.config/dev.lapinux.MediaPlayer`. On Windows the same files are kept in `%APPDATA%\dev.lapinux.MediaPlayer`.
 
 | File | Holds |
 |---|---|
@@ -42,3 +42,4 @@ Everything is kept in `~/.config/dev.lapinux.MediaPlayer`.
 - The package builds libmpv from mpv 0.42.0 source as a library only (no mpv program, no desktop entry) and installs it in `/usr/lib/lapin-media-player/lib`. The system's `mpv` package is not needed, and it is not required to be absent.
 - `curl` is a package dependency (radio directory and logos).
 - Tags and lengths are read in-process with `lofty`; `ffprobe` is the fallback for formats `lofty` cannot read. The Properties panel is read with libmpv. `ffmpeg` writes tags (covers are scaled in-process with `image`).
+- Windows: `libmpv-2.dll` is loaded when the player starts (`src/mpv_ffi.rs`), so building needs no mpv files. The release bundle ships `libmpv-2.dll` with `THIRD-PARTY-NOTICES.txt` and the licence texts from `packaging/windows/`. FFmpeg is not bundled: on Windows, tag writing and the fallback for Matroska, WebM and AVI need `ffmpeg.exe` and `ffprobe.exe` installed and on the PATH.

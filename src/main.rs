@@ -4668,7 +4668,9 @@ mod tests {
 
     #[test]
     fn exported_targets_are_absolute() {
-        assert_eq!(absolute_target("/a/b.mp3"), "/a/b.mp3");
+        // a path that is absolute on this platform (`/a/...` is not, on Windows)
+        let abs = std::env::temp_dir().join("a").join("b.mp3").to_string_lossy().into_owned();
+        assert_eq!(absolute_target(&abs), abs);
         assert_eq!(absolute_target("http://x.example/s"), "http://x.example/s");
         let rel = absolute_target("b.mp3");
         assert!(Path::new(&rel).is_absolute() && rel.ends_with("b.mp3"));

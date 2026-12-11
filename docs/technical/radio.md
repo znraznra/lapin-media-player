@@ -4,6 +4,7 @@
 
 ## Radio
 
+- A single click on a station highlights it, and a double-click plays it. The Station menu (right-click) also plays it.
 - There are no built-in stations. Add one with a name, a stream address, and an optional genre and logo (a picture address or a file, PNG or JPEG), or import `.m3u` or `.json`. Both formats can be exported. Saved stations can be edited, deleted, made favourites and reordered (the move buttons are hidden while a filter is typed).
 - **Find stations** searches [radio-browser.info](https://www.radio-browser.info/) by name, genre and country. Its homepage states that the data is public domain and the software GPL. The directory is contacted only when you press Search, Show more or the update button, with a User-Agent that holds the player's name and version and nothing else. A result can be played without saving it, or added.
 - Updating brings the stations that came from the directory up to date and keeps their order and favourites. A station the directory no longer lists is kept as it was. One it still lists but whose address now fails the address check below is removed, and the note says how many were. Stations that share one address are each checked and updated; only search results leave out repeats. Editing the name, address, genre or logo of such a station detaches it, so updates leave it alone.

@@ -1,0 +1,47 @@
+Lapin Media Player for Windows: third-party notices
+====================================================
+
+Lapin Media Player is released under the GNU General Public License,
+version 3 only (licences\Lapin-GPL-3.0.txt). Its source code is the
+repository it was built from.
+
+This folder ships one library with the program: libmpv-2.dll.
+
+
+libmpv-2.dll (mpv)
+------------------
+
+What it is: the mpv media library. The player loads it when it starts, to
+play music and video. The player's own code is not part of mpv.
+
+Version: mpv v0.42.0-269-gafd386480, as the DLL reports itself.
+Build: mpv-winbuild-cmake release 20261210, file
+mpv-dev-x86_64-20261210-git-afd386480c.7z.
+
+Licence: mpv is GPL-2.0-or-later when built with its GPL components, and
+LGPL-2.1-or-later otherwise. The DLL also contains other libraries, such as
+libssh, which is LGPL-2.1. Which terms apply to this exact build is to be
+confirmed against the build's own notes before release.
+Texts: licences\mpv-GPL-2.0.txt and licences\mpv-LGPL-2.1.txt.
+
+Source of mpv, at the revision in this build:
+  https://github.com/mpv-player/mpv  (commit afd386480)
+Source of the build scripts:
+  https://github.com/shinchiro/mpv-winbuild-cmake
+
+You may replace libmpv-2.dll with another build of libmpv of the same
+major version. The player loads whichever libmpv-2.dll is next to it.
+
+
+Not included
+------------
+
+FFmpeg is not included in this folder. The player does not bundle
+ffmpeg.exe or ffprobe.exe.
+
+
+Lapin Media Player's own licence
+--------------------------------
+
+The licence text is in licences\Lapin-GPL-3.0.txt. The player's credits
+are in CREDITS.md in the repository.

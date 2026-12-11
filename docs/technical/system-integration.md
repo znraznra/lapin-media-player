@@ -22,6 +22,10 @@ The player's desktop entry lists every audio and video type in the shared MIME d
 
 On Windows, Apply in File types registers the player with Windows for the ticked types. It writes one ProgID per type under the person's `HKEY_CURRENT_USER\Software\Classes` (its command and its icon), adds the player to each ticked ending's `OpenWithProgids`, and lists the player under `HKEY_CURRENT_USER\Software\RegisteredApplications` so it appears in Settings > Apps > Default apps. Unticked types are removed again. The icons are written to `%LOCALAPPDATA%\lapin-media-player\icons`. Windows keeps the final choice of default app, so the person still picks the player there. The icons are made from the Linux set by `packaging/windows/make-file-icons.sh`.
 
+## App icon
+
+The program's icon is the rabbit in `data/icons/hicolor/scalable/apps/dev.lapinux.MediaPlayer.svg`. On Windows, `build.rs` embeds it in the exe from `windows/app/rabbit.ico`, and the main window and the popups set `windows/app/rabbit-256.rgba` as their window icon, so the taskbar shows it while the player runs. Both files are rendered from that SVG (256 by 256 pixels); regenerate them when the icon changes.
+
 ## Coexistence
 
 The player writes only its own `dev.lapinux.MediaPlayer` folder, plus the File types defaults described above, which are the only changes it makes to the person's `mimeapps.list` files. On Windows it also writes the registry keys listed under "Windows file types". Nothing is added to `items()` in Lapin UX's `tools/lapin-ux-uninstall`. It replaces no COSMIC package, so nothing goes in `LAPIN_PKGS` or `STOCK` there. Uninstalling never deletes the library data folder.
