@@ -264,15 +264,46 @@ fn library_names() -> Vec<String> {
     found
 }
 
-fn load() -> Result<Api, String> {
+/// The first libmpv that loads, or every name that was tried.
+fn open() -> Result<Library, Vec<String>> {
     let mut tried = Vec::new();
     for name in library_names() {
         // SAFETY: loading a library runs its initialisers, as with any shared library the player uses.
         match unsafe { Library::new(&name) } {
-            Ok(library) => return bind(library),
+            Ok(library) => return Ok(library),
             Err(_) => tried.push(name),
         }
     }
+    Err(tried)
+}
+
+/// The Windows libmpv needs the Vulkan loader, which usually arrives with the
+/// graphics driver. The release carries a spare in `fallback\` for a computer
+/// without one. It is loaded only after libmpv failed, so the system's own
+/// loader is always preferred, and stays loaded for libmpv to use.
+#[cfg(windows)]
+fn load_spare_vulkan() -> bool {
+    let Some(spare) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("fallback").join("vulkan-1.dll"))) else { return false };
+    // SAFETY: the loader shipped with the player; its initialisers are safe to run.
+    match unsafe { Library::new(&spare) } {
+        Ok(library) => {
+            std::mem::forget(library);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn load() -> Result<Api, String> {
+    let mut library = open();
+    #[cfg(windows)]
+    if library.is_err() && load_spare_vulkan() {
+        library = open();
+    }
+    let tried = match library {
+        Ok(library) => return bind(library),
+        Err(tried) => tried,
+    };
     Err(format!("libmpv (libmpv-2.dll on Windows) was not found, so video and music cannot play. Put it next to the program. Looked in: {}", tried.join(", ")))
 }
 
