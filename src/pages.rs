@@ -427,7 +427,7 @@ impl App {
         let key = format!("album:{scope}:{}:{}:{}", album.key.name, album.key.artist, album.key.folder.display());
         let chosen = self.picked.as_deref() == Some(key.as_str());
         let items = self.items_of(&album.tracks);
-        let card = card_chosen(self.cover_of(&album.tracks), None, album.key.name.clone(), sub, Message::PickCard(key.clone(), items.clone()), Message::CardMenu(page), chosen);
+        let card = card_chosen(self.cover_of(&album.tracks), None, album.key.name.clone(), sub, Message::PickOpen(key.clone(), page.clone()), Message::CardMenu(page), chosen);
         draggable(card, key, items)
     }
 
