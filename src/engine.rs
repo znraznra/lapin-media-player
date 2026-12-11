@@ -156,7 +156,47 @@ impl Engine {
 }
 
 pub fn config_dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("dev.lapinux.Leapy")
+    config_base().join("dev.lapinux.Leapy")
+}
+
+fn config_base() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Moves the folder saved under the player's old app ID, so settings, playlists,
+/// stations and history carry over. Call before anything reads `config_dir`.
+pub fn migrate_config_dir() {
+    if let Err(error) = migrate_in(&config_base()) {
+        eprintln!("Could not move the old settings folder: {error}");
+    }
+}
+
+/// A folder already saved under the new name is never touched.
+fn migrate_in(base: &std::path::Path) -> std::io::Result<()> {
+    let (old, new) = (base.join("dev.lapinux.MediaPlayer"), base.join("dev.lapinux.Leapy"));
+    if old.is_dir() && !new.exists() { std::fs::rename(old, new) } else { Ok(()) }
+}
+
+#[cfg(test)]
+mod migrate_tests {
+    use super::migrate_in;
+
+    #[test]
+    fn the_old_folder_moves_once_and_never_overwrites() {
+        let base = std::env::temp_dir().join(format!("leapy-migrate-{}", std::process::id()));
+        let (old, new) = (base.join("dev.lapinux.MediaPlayer"), base.join("dev.lapinux.Leapy"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "old").unwrap();
+        migrate_in(&base).unwrap();
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(new.join("settings.json")).unwrap(), "old");
+
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "stale").unwrap();
+        migrate_in(&base).unwrap();
+        assert_eq!(std::fs::read_to_string(new.join("settings.json")).unwrap(), "old");
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }
 
 pub(crate) fn property(name: &str, data: &Value) -> Vec<Event> {

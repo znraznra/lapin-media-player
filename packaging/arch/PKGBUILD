@@ -37,6 +37,10 @@ makedepends=(
     'ffnvcodec-headers' 'vulkan-headers'
 )
 options=('!lto' '!strip')
+# The package's old name. Both ship the same files, so pacman removes the old one.
+replaces=('lapin-media-player')
+conflicts=('lapin-media-player')
+install=leapy.install
 # The file Settings > File types writes. Keep a changed copy on upgrade.
 backup=('usr/share/applications/mimeapps.list')
 
@@ -162,6 +166,9 @@ package() {
     cd "$_src"
     install -Dm755 "$srcdir/target/release/leapy" "$pkgdir/usr/bin/leapy"
     install -Dm644 -t "$pkgdir/usr/share/applications" data/dev.lapinux.Leapy.desktop
+    # Hidden from menus: defaults saved under the old app ID still open the player
+    sed -e '/^StartupWMClass=/d' -e '/^Name=/a NoDisplay=true' data/dev.lapinux.Leapy.desktop |
+        install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/dev.lapinux.MediaPlayer.desktop"
     # Hidden from menus: gives the fallback video window the same taskbar icon
     install -Dm644 -t "$pkgdir/usr/share/applications" data/dev.lapinux.Leapy.Video.desktop
     install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/icons/hicolor/scalable/apps/dev.lapinux.Leapy.svg

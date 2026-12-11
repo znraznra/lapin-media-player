@@ -3832,6 +3832,7 @@ mod key_tests {
 
 fn main() -> cosmic::iced::Result {
     lapin_ux_core::crash::install("leapy");
+    engine::migrate_config_dir();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .log_internal_errors(false)

@@ -1,0 +1,9 @@
+# Replacing lapin-media-player leaves a changed File types file as .pacsave.
+# Bring that choice over, under the new app ID.
+post_install() {
+    local list=usr/share/applications/mimeapps.list
+    if grep -qs 'dev\.lapinux\.MediaPlayer\.desktop' "$list.pacsave"; then
+        sed 's/dev\.lapinux\.MediaPlayer\.desktop/dev.lapinux.Leapy.desktop/g' "$list.pacsave" > "$list" &&
+            rm "$list.pacsave"
+    fi
+}

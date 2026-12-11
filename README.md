@@ -56,6 +56,7 @@ makepkg -si
 `makepkg -s` installs what the build and the player need.
 
 - **Coming from an older Lapin UX?** Builds of Lapin UX from before the player moved here include it. Update Lapin UX first, since its new build leaves the player out, and then install this package.
+- **Installed it as `lapin-media-player`?** Answer yes when pacman asks to remove that package. Your settings, playlists and stations move over the first time Leapy starts.
 - **Want it gone?** Run `sudo pacman -R leapy`. Your settings stay in `~/.config/dev.lapinux.Leapy`.
 - **Something broke?** The [test checklist](TESTING.md) says what to check, then [open an issue](https://github.com/znraznra/Leapy/issues/new/choose).
 
