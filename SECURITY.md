@@ -58,7 +58,7 @@ These parts handle data from outside the player, so reports about them are espec
 - Problems in software the player is built on, such as mpv, libmpv, FFmpeg, libcosmic, Lapin UX's own crates, or the third-party services credited in [CREDITS.md](CREDITS.md). Please report those to their own projects. If the player makes the problem worse, tell us as well.
 - Things that need you to already have full administrator (root) access.
 - Missing "hardening" with no way to exploit it.
-- Everyday bugs, crashes and look problems that aren't a security risk. Please use the normal [issue tracker](https://github.com/znraznra/lapin-media-player/issues) for those.
+- Everyday bugs, crashes and look problems that aren't a security risk. Please use the normal [issue tracker](https://github.com/znraznra/Leapy/issues) for those.
 
 ## Acting in good faith
 

@@ -16,7 +16,7 @@ pkgver=0.1.0.r0.g0000000
 pkgrel=1
 pkgdesc="Lapin Media Player: a music library, radio and video player that works offline"
 arch=('x86_64' 'aarch64')
-url="https://github.com/znraznra/lapin-media-player"
+url="https://github.com/znraznra/Leapy"
 license=('GPL-3.0-only' 'GPL-2.0-or-later AND LGPL-2.1-or-later')
 depends=(
     # libmpv's runtime libraries, the same set the mpv package needs

@@ -8,12 +8,12 @@ Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first. Security problems f
 
 - **Test it on your own computer** and report what doesn't work. Much of it can only be checked on a real display with real sound, video and graphics cards. The [testing guide](TESTING.md) lists what still needs a look.
 - **Fix or improve the docs**: the README, the files in [`docs/`](docs/), the testing guide.
-- **Pick up a bug or a feature** from the [issue list](https://github.com/znraznra/lapin-media-player/issues).
-- **Help others** by answering questions in [Discussions](https://github.com/znraznra/lapin-media-player/discussions).
+- **Pick up a bug or a feature** from the [issue list](https://github.com/znraznra/Leapy/issues).
+- **Help others** by answering questions in [Discussions](https://github.com/znraznra/Leapy/discussions).
 
 ## Reporting a bug
 
-1. Check the [open issues](https://github.com/znraznra/lapin-media-player/issues) first. If it's there, add what you know to it.
+1. Check the [open issues](https://github.com/znraznra/Leapy/issues) first. If it's there, add what you know to it.
 2. Otherwise open a new issue with the **Bug report** template.
 3. Tell us how you ran it, which file or station you used, and what you did before the problem appeared.
 4. Attach the terminal output from starting the player from a terminal. It saves a lot of guessing.
@@ -67,4 +67,4 @@ Lapin Media Player is released under GPL-3.0-only, see [LICENSE](LICENSE). By se
 
 ## Questions
 
-Ask in [Discussions](https://github.com/znraznra/lapin-media-player/discussions). No question is too basic.
+Ask in [Discussions](https://github.com/znraznra/Leapy/discussions). No question is too basic.
