@@ -221,6 +221,9 @@ fn view<A: Application>(shell: &Shell<A>, id: window::Id) -> Element<'_, Message
     }
 }
 
+/// The app icon, 256 by 256 pixels of RGBA.
+const APP_ICON: &[u8] = include_bytes!("../../app/rabbit-256.rgba");
+
 /// Runs the application until its last window closes or it exits.
 pub fn run<A: Application>(settings: Settings, flags: A::Flags) -> iced::Result {
     let boot = move || {
@@ -229,6 +232,8 @@ pub fn run<A: Application>(settings: Settings, flags: A::Flags) -> iced::Result 
             size: settings.size,
             min_size: Some(settings.size_limits.min()),
             exit_on_close_request: false,
+            // the app icon: the taskbar shows it for the window
+            icon: ::iced_core::window::icon::from_rgba(APP_ICON.to_vec(), 256, 256).ok(),
             // The player draws its own header with window controls and drag, as on Linux.
             decorations: false,
             // Without the Windows frame, keep a soft shadow and rounded corners so the

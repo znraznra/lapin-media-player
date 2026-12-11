@@ -525,7 +525,7 @@ impl App {
         let mut line = row::with_capacity(6)
             .spacing(8)
             .align_y(Alignment::Center)
-            .push(button::custom(play).width(Length::Fill).padding([6, 12]).class(crate::palette::row(self.station == Some(i), false)).on_press(Message::PlayStation(i)));
+            .push(button::custom(play).width(Length::Fill).padding([6, 12]).class(crate::palette::row(self.station == Some(i), self.picked.as_deref() == Some(format!("station:{i}").as_str()))).on_press(Message::PickStation(i)));
         if movable {
             let last = self.stations.len() - 1;
             line = line

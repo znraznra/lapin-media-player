@@ -10,6 +10,7 @@ repository = "https://github.com/znraznra/lapin-media-player"
 [dependencies]
 anyhow = "1"
 lofty = "0.26"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 dirs = "6"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
@@ -17,7 +18,6 @@ serde_json = "1"
 tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "process", "signal", "net", "io-util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "tracing-log"] }
-libmpv2-sys = "4.0.1"
 # Checking station addresses from the radio directory
 url = "2.5.8"
 # Video straight from the graphics card: its libraries are loaded when first
@@ -55,7 +55,10 @@ wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 cosmic-shim = { path = "windows/cosmic-shim" }
 lapin-ux-ui-shim = { path = "windows/lapin-ux-ui-shim" }
 lapin-ux-core-shim = { path = "windows/lapin-ux-core-shim" }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+winres = "0.1"
 
 [profile.release]
 opt-level = 3

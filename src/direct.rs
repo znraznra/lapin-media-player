@@ -19,7 +19,7 @@ use cosmic::iced::platform_specific::shell::subsurface_widget::{
     BufferSource, Dmabuf, Plane, SubsurfaceBuffer, SubsurfaceBufferRelease,
 };
 use libloading::Library;
-use libmpv2_sys as ffi;
+use crate::mpv_ffi as ffi;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_buffer::WlBuffer, wl_registry::WlRegistry};
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};

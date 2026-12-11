@@ -205,6 +205,12 @@ pub(crate) fn run_limited(mut cmd: Command, seconds: u64) -> Option<(Ran, Vec<u8
     Some((ran, buf))
 }
 
+/// Opens a file with lofty. The format is told by the contents as well as the
+/// ending, so files with endings lofty does not list (such as .oga) are read too.
+pub(crate) fn read_tagged(path: &Path) -> Option<lofty::file::TaggedFile> {
+    lofty::probe::Probe::open(path).ok()?.guess_file_type().ok()?.read().ok()
+}
+
 /// Sets a field from the first tag that has it.
 fn fill(field: &mut String, value: String) {
     if field.is_empty() && !value.is_empty() {
@@ -218,7 +224,7 @@ fn fill(field: &mut String, value: String) {
 fn read_in_process(path: &Path) -> Option<Tags> {
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::tag::ItemKey;
-    let file = lofty::read_from_path(path).ok()?;
+    let file = read_tagged(path)?;
     let secs = file.properties().duration().as_secs_f64();
     let mut tags = Tags {
         duration: if secs.is_finite() && secs >= 0.0 && secs < f64::from(u32::MAX) { secs.round() as u32 } else { 0 },
@@ -389,22 +395,29 @@ pub fn folder_image(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// `Some(true)` made, `Some(false)` ffmpeg says there is no picture, `None`
-/// could not be tried (ffmpeg missing, or cut off), so try again later.
+/// The front picture of a song, or the picture of a folder image, scaled to fit
+/// `COVER_SIDE` and saved as PNG. `Some(true)` made, `Some(false)` there is no
+/// picture (or it cannot be read).
 fn scale(src: &Path, out: &Path) -> Option<bool> {
-    let mut cmd = Command::new("ffmpeg");
-    hide_window(&mut cmd);
-    cmd.args(["-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file", "-i"])
-        .arg(src)
-        .args(["-map", "0:v:0", "-an", "-frames:v", "1", "-vf"])
-        .arg(format!("scale={COVER_SIDE}:{COVER_SIDE}:force_original_aspect_ratio=decrease"))
-        .arg(out);
-    let (ran, _) = run_limited(cmd, PROBE_SECONDS)?;
-    match ran {
-        Ran::TimedOut => None,
-        Ran::Failed => Some(false),
-        Ran::Done => Some(out.is_file()),
-    }
+    let is_image = src.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTS.contains(&e.to_ascii_lowercase().as_str()));
+    let bytes = if is_image { std::fs::read(src).ok() } else { embedded_picture(src) };
+    let Some(bytes) = bytes else { return Some(false) };
+    let Ok(picture) = image::load_from_memory(&bytes) else { return Some(false) };
+    let small = picture.thumbnail(COVER_SIDE, COVER_SIDE);
+    Some(small.save_with_format(out, image::ImageFormat::Png).is_ok())
+}
+
+/// The front cover embedded in an audio file, or its first picture, as read by lofty.
+fn embedded_picture(path: &Path) -> Option<Vec<u8>> {
+    use lofty::file::TaggedFileExt;
+    use lofty::picture::PictureType;
+    let file = read_tagged(path)?;
+    let pictures: Vec<&lofty::picture::Picture> = file.tags().iter().flat_map(|t| t.pictures().iter()).collect();
+    pictures
+        .iter()
+        .find(|p| p.pic_type() == PictureType::CoverFront)
+        .or_else(|| pictures.first())
+        .map(|p| p.data().to_vec())
 }
 
 /// A small picture for one folder: the folder image, or the picture embedded in

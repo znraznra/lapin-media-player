@@ -25,7 +25,7 @@ use std::time::Duration;
 #[cfg(unix)]
 use cosmic::iced::platform_specific::shell::subsurface_widget::SubsurfaceBuffer;
 use cosmic::iced::{Subscription, stream};
-use libmpv2_sys as ffi;
+use crate::mpv_ffi as ffi;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -668,7 +668,7 @@ impl Player {
         unsafe {
             let h = ffi::mpv_create();
             if h.is_null() {
-                return Err("libmpv could not start.".into());
+                return Err(ffi::load_error().unwrap_or_else(|| "libmpv could not start.".into()));
             }
             let conf = engine::config_dir().join("mpv");
             let _ = std::fs::create_dir_all(&conf);
@@ -984,7 +984,7 @@ unsafe fn read_value(p: &ffi::mpv_event_property) -> Value {
 ///
 /// # Safety
 /// `n` must point to a node that libmpv keeps alive for the call.
-unsafe fn node_value(n: *const ffi::mpv_node) -> Value {
+pub(crate) unsafe fn node_value(n: *const ffi::mpv_node) -> Value {
     if n.is_null() {
         return Value::Null;
     }

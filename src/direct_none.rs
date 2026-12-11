@@ -6,7 +6,7 @@
 
 use std::ffi::c_int;
 
-use libmpv2_sys as ffi;
+use crate::mpv_ffi as ffi;
 
 /// Never built: see the module note above.
 pub enum Direct {}

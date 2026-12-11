@@ -44,7 +44,7 @@ A right click on a card (an album, artist, genre, year, composer or folder) open
 
 All three are in `info.rs`. They act on the one selected item, or on what's playing when nothing is selected.
 
-- **Properties** lists the address or path, the tags, and what `ffprobe` reports about the format and each stream. For a stream it lists what is already known, without opening the address a second time.
+- **Properties** lists the address or path, the tags, and what libmpv reports about the format and each stream (the same details ffprobe used to give). For a stream it lists what is already known, without opening the address a second time.
 - **Statistics** shows format, codecs, size, frame rate, hardware decoding and bitrates from mpv. While a video picture is on screen they lie over its top corner, small and see-through, and the pointer goes through them to the picture. Otherwise they open in a small window of their own, which moves with the picture: it closes when the video page or full screen shows, and opens again when you leave it. Closing that window turns the statistics off.
 - **Tags and cover art** edits title, artist, album, album artist, genre, composer, date, track and disc in MP3, M4A, FLAC, Ogg (`.ogg`, `.oga`) and Opus files. A cover (JPEG or PNG, up to 20 MB) can be set or removed in MP3, M4A and FLAC files.
 
@@ -56,7 +56,7 @@ Limits: custom tag frames and extended file attributes may be dropped by a save,
 ## Dialogs, tags and covers
 
 - Open, Open folder, playlists and station import or export use the system file dialogs through the portal (`pick.rs`).
-- Titles, artists, albums and the other tags above are read from the files inside the player with `lofty` (no helper program; four at a time). Formats `lofty` cannot read (Matroska, WebM, AVI) fall back to `ffprobe`, time-limited and cached in `tags.json` by path, size and modified time. Album pictures come from `cover`, `folder` or `front` images in the album folder, or from a picture inside the file via `ffmpeg`, scaled to 256 px and cached in `covers/`. A scan that was replaced by a newer one is ignored.
+- Titles, artists, albums and the other tags above are read from the files inside the player with `lofty` (no helper program; four at a time). Formats `lofty` cannot read (Matroska, WebM, AVI) fall back to `ffprobe`, time-limited and cached in `tags.json` by path, size and modified time. Album pictures come from `cover`, `folder` or `front` images in the album folder, or from a picture inside the file read with `lofty`, scaled to 256 px with `image` and cached in `covers/`. A scan that was replaced by a newer one is ignored.
 
 
 

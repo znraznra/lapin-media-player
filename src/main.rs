@@ -25,6 +25,7 @@ mod info;
 mod keys;
 mod library;
 mod menus;
+mod mpv_ffi;
 mod mpris;
 mod pages;
 mod palette;
@@ -339,7 +340,7 @@ enum Repeat {
 /// A track being dragged from a row: it goes to the queue if let go over it.
 #[derive(Debug, Clone)]
 struct TrackDrag {
-    item: Item,
+    items: std::sync::Arc<Vec<Item>>,
     from: Point,
     moved: bool,
 }
@@ -512,6 +513,7 @@ enum Message {
     /// Mouse moved or a key was pressed over a playing video.
     Activity,
     ToggleFullscreen,
+    ToggleVideoView,
     LeaveFullscreen,
     /// Title bar: drag the window, minimise, maximise or close it.
     WindowDrag,
@@ -569,7 +571,7 @@ enum Message {
     /// half a second plays the list from there.
     PickItem(String, std::sync::Arc<Vec<Item>>, usize),
     /// The pointer came onto or left a track row, so a drag can start from it.
-    HoverItem(Option<(String, Item)>),
+    HoverItem(Option<(String, std::sync::Arc<Vec<Item>>)>),
     /// The pointer left a track row: hover is cleared only if it is still on that row.
     LeaveItem(String),
     /// The pointer came into or left the queue.
@@ -578,7 +580,7 @@ enum Message {
     /// pointer or a drag is on.
     TrackMove(Point),
     /// A track row was pressed down: a drag from it may start.
-    TrackDown(Item),
+    TrackPress,
     TrackRelease,
     /// A track row was right-clicked: the menu opens for the selection it is in.
     RowMenu(Item),
@@ -599,6 +601,9 @@ enum Message {
     /// The Ctrl or Shift key went down or up, for choosing several rows.
     Modifiers(cosmic::iced::keyboard::Modifiers),
     PlayStation(usize),
+    PickStation(usize),
+    PickCard(String, std::sync::Arc<Vec<Item>>),
+    PickOpen(String, crate::pages::Page),
     PlayPause,
     Next,
     Prev,
@@ -766,7 +771,7 @@ struct App {
     picked: Option<String>,
     last_pick: Option<(String, std::time::Instant)>,
     /// The track under the pointer, the drag from it, and where the pointer is.
-    hover_item: Option<(String, Item)>,
+    hover_item: Option<(String, std::sync::Arc<Vec<Item>>)>,
     track_drag: Option<TrackDrag>,
     cursor: Point,
     queue_hover: bool,
@@ -789,6 +794,8 @@ struct App {
     stats_video: std::collections::BTreeMap<String, String>,
     /// The person closed the playlist beside the video list.
     hide_video_queue: bool,
+    /// The picture is hidden while the video keeps playing, so the lists show again.
+    video_hidden: bool,
     /// A library folder was added, so the next message handler looks again.
     scan_wanted: bool,
     /// Sound outputs mpv found: (name, description). `device` is the one in use.
@@ -1010,6 +1017,17 @@ fn run_scan(roots: Vec<PathBuf>) -> (Vec<Track>, usize) {
 }
 
 impl App {
+    /// Whether this press is the second click of a double-click on `key`. The first
+    /// press is noted, so the next one can be compared with it.
+    fn double_pick(&mut self, key: &str) -> bool {
+        let now = std::time::Instant::now();
+        let double = self.last_pick.take().is_some_and(|(k, at)| k == key && now.duration_since(at) < std::time::Duration::from_millis(500));
+        if !double {
+            self.last_pick = Some((key.to_string(), now));
+        }
+        double
+    }
+
     fn play_index(&mut self, i: usize) {
         self.dispatch(i, true);
     }
@@ -1037,6 +1055,10 @@ impl App {
             return self.hold(at, item, count);
         }
         let use_video = route == Route::Video;
+        if use_video {
+            // a video started by choice is shown
+            self.video_hidden = false;
+        }
         let Some(engine) = (if use_video { self.video.clone() } else { self.engine.clone() }) else {
             self.notice = Some(self.problem.clone().unwrap_or_else(|| "The player engine is still starting.".into()));
             return;
@@ -1069,6 +1091,9 @@ impl App {
         self.awaiting_start = true;
         if !std::mem::take(&mut self.adopting) {
             engine.load(&item.target);
+            // The pause state outlives the file, so a track loaded while paused would
+            // stay paused. Starting a track by choice always plays it.
+            engine.command(vec![json!("set"), json!("pause"), json!("no")]);
         }
         // Only files on this computer are counted; an address typed in or a
         // station is never written to disk.
@@ -1635,6 +1660,7 @@ impl App {
                 return Task::future(async move { cosmic::Action::App(Message::Picked(job, playback, pick::pick(job).await)) });
             }
             Action::Quit => {
+                self.shutdown();
                 return cosmic::iced::exit();
             }
             Action::AddStation => {
@@ -1952,7 +1978,7 @@ impl App {
     /// The video picture is on screen: in full screen, or on the Videos page
     /// of the full player.
     fn picture_on_screen(&self) -> bool {
-        self.video_on && (self.fullscreen || (!self.mini && self.pages.is_empty() && self.section == Section::Videos))
+        self.video_on && !self.video_hidden && (self.fullscreen || (!self.mini && self.pages.is_empty() && self.section == Section::Videos))
     }
 
     /// The picture is on a surface of its own below the window, so the window has to let it through.
@@ -2276,7 +2302,7 @@ impl App {
     fn section_view(&self) -> Element<'_, Message> {
         match self.section {
             Section::Videos => {
-                if self.video_on {
+                if self.video_on && !self.video_hidden {
                     // the picture, with the playlist beside it
                     let mut r = row::with_capacity(2).push(container(self.video_page()).width(Length::Fill).height(Length::Fill));
                     if self.inline_queue() {
@@ -2285,7 +2311,12 @@ impl App {
                     r.into()
                 } else {
                     // the video list has no title, so its Select button sits above it
-                    let header = row::with_capacity(2).push(widget::Space::new().width(Length::Fill)).push(self.select_button());
+                    let mut header = row::with_capacity(3).spacing(8).push(widget::Space::new().width(Length::Fill));
+                    // a video that is playing with its picture hidden comes back from here
+                    if self.video_on {
+                        header = header.push(crate::palette::plain("Show video").on_press(Message::ToggleVideoView));
+                    }
+                    let header = header.push(self.select_button());
                     let list = column::with_capacity(2).height(Length::Fill).push(container(header).padding([8, 16, 0, 16])).push(self.track_rows("videos", self.visible_tracks(Kind::Video)));
                     let list: Element<'_, Message> = list.into();
                     // without the in-window player the picture is in mpv's own window
@@ -2387,7 +2418,9 @@ impl App {
                 area.class(theme::Container::custom(|_| cosmic::iced::widget::container::Style { background: Some(cosmic::iced::Color::BLACK.into()), ..Default::default() })).into()
             }
         });
+        // a tap plays or pauses, as on the video sites; a double-click still goes full screen
         let area = cosmic::widget::mouse_area(picture)
+            .on_press(Message::PlayPause)
             .on_move(Message::Pointer)
             .on_double_click(Message::Pref(prefs::Msg::DoubleClick))
             .on_scroll(App::wheel_message)
@@ -2567,11 +2600,23 @@ impl App {
             overlay = overlay.push(bar_box);
             layers = layers.push(lapin_ux_ui::a11y::group("Video controls", overlay));
         }
+        // always in reach, in the top-right corner: takes the picture back to the list
+        {
+            // a chevron and the words, so it reads as going back
+            let chevron = crate::icons::icon("go-previous-symbolic", 16).class(cosmic::theme::Svg::custom(|_| cosmic::widget::svg::Style { color: Some(cosmic::iced::Color::WHITE) }));
+            let label = row::with_capacity(2).spacing(6).align_y(Alignment::Center).push(chevron).push(text::body("Back to list"));
+            let back = button::custom(label).name("Back to list").padding([6, 12]).class(palette::bar_button(false)).on_press(Message::ToggleVideoView);
+            layers = layers.push(container(back).width(Length::Fill).height(Length::Fill).align_x(Alignment::End).align_y(Alignment::Start).padding(12));
+        }
         self.with_video_menu(layers).width(Length::Fill).height(Length::Fill).into()
     }
 
     fn queue_panel(&self) -> Element<'_, Message> {
-        let mut col = column::with_capacity(self.queue.len() + 1).spacing(2).push(text::heading("Queue"));
+        let mut heading = row::with_capacity(2).spacing(8).align_y(Alignment::Center).push(text::heading("Queue").width(Length::Fill));
+        if !self.queue.is_empty() {
+            heading = heading.push(crate::palette::plain("Clear").on_press(Message::Do(Action::ClearQueue)));
+        }
+        let mut col = column::with_capacity(self.queue.len() + 1).spacing(2).push(heading);
         if self.queue.is_empty() {
             col = col.push(text::caption("Empty"));
         }
@@ -2798,6 +2843,12 @@ impl App {
                 return Task::batch(tasks);
             }
             Message::ToggleFullscreen => return self.set_fullscreen(!self.fullscreen),
+            Message::ToggleVideoView => {
+                self.video_hidden = !self.video_hidden;
+                if self.video_hidden {
+                    return self.set_fullscreen(false);
+                }
+            }
             Message::LeaveFullscreen => {
                 // Escape closes an open menu or small window before it leaves full screen
                 if self.cancel_capture() || self.close_menu_step() {
@@ -3238,6 +3289,28 @@ impl App {
                     self.settings.queue_width = (f32::from(*width) - (x - from)).clamp(QUEUE_LEAST, most).round() as u16;
                 }
             }
+            Message::PickStation(i) => {
+                let key = format!("station:{i}");
+                if self.double_pick(&key) {
+                    self.play_station(i);
+                } else {
+                    self.picked = Some(key);
+                }
+            }
+            Message::PickOpen(key, page) => {
+                // a double-click opens it, as a folder does; one click selects it
+                if self.double_pick(&key) {
+                    return self.handle(Message::Open(page));
+                }
+                self.picked = Some(key);
+            }
+            Message::PickCard(key, items) => {
+                if self.double_pick(&key) {
+                    self.play_list(items.as_ref().clone(), 0);
+                } else {
+                    self.picked = Some(key);
+                }
+            }
             Message::PickItem(key, items, i) => {
                 let now = std::time::Instant::now();
                 let double = self.last_pick.take().is_some_and(|(k, at)| k == key && now.duration_since(at) < std::time::Duration::from_millis(500));
@@ -3306,7 +3379,12 @@ impl App {
                     }
                 }
             }
-            Message::TrackDown(item) => self.track_drag = Some(TrackDrag { item, from: self.cursor, moved: false }),
+            Message::TrackPress => {
+                // a press on a row starts a drag from it; a click without a move still selects
+                if let Some((_, items)) = self.hover_item.clone() {
+                    self.track_drag = Some(TrackDrag { items, from: self.cursor, moved: false });
+                }
+            }
             Message::TrackRelease => {
                 if let Some(drag) = self.track_drag.take() {
                     // dropped over the queue after moving: add it to the end
@@ -3314,11 +3392,11 @@ impl App {
                         if self.playing.is_none() && !self.queue.is_empty() {
                             // idle with a queue left: keep it and start the track just added
                             let at = self.queue.len();
-                            self.queue.push(drag.item);
+                            self.queue.extend(drag.items.as_ref().clone());
                             self.forget_preload();
                             self.play_index(at);
                         } else {
-                            self.queue_items(vec![drag.item], false);
+                            self.queue_items(drag.items.as_ref().clone(), false);
                         }
                     }
                 }
@@ -3489,6 +3567,12 @@ impl App {
         if any {
             std::thread::sleep(std::time::Duration::from_millis(150));
         }
+        // The engines run on threads of their own, and the event loop can outlast the
+        // window on some paths. Make sure the process ends after a short grace period.
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            std::process::exit(0);
+        });
     }
 }
 
@@ -3558,6 +3642,7 @@ impl cosmic::Application for App {
             queue_hover: false,
             queue_info: std::collections::HashMap::new(),
             hide_video_queue: false,
+            video_hidden: false,
             scan_wanted: false,
             devices: Vec::new(),
             device: String::from("auto"),
@@ -3770,7 +3855,7 @@ impl cosmic::Application for App {
         // and close their own windows
         task = Task::batch([task, self.sync_popups()]);
         // the mini player has no menus, and the right-click menu goes with the picture
-        let picture = self.video_on && (self.fullscreen || (self.pages.is_empty() && self.section == Section::Videos));
+        let picture = self.video_on && !self.video_hidden && (self.fullscreen || (self.pages.is_empty() && self.section == Section::Videos));
         if self.menu.is_some_and(|m| self.mini || (m.id == MenuId::Video && !picture)) {
             self.menu = None;
         }
@@ -3800,6 +3885,14 @@ impl cosmic::Application for App {
         // Windows does not resize an undecorated window from its edges, so the edges are grips.
         #[cfg(not(unix))]
         let page = page.push(resize_grips());
+        // while a track is dragged, its name follows the pointer
+        let page = match self.track_drag.as_ref().filter(|d| d.moved) {
+            Some(drag) => {
+                let over_queue = self.queue_on_screen() && self.queue_hover;
+                page.push(drag_label(drag, self.cursor, over_queue))
+            }
+            None => page,
+        };
 
 
 
@@ -4015,10 +4108,27 @@ fn column_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event:
     }
 }
 
+/// The label that follows a drag: the track's name, or "Add to queue" over the queue.
+fn drag_label<'a>(drag: &TrackDrag, at: Point, over_queue: bool) -> Element<'a, Message> {
+    let title = match drag.items.as_slice() {
+        [one] if !one.title.is_empty() => one.title.clone(),
+        [one] => one.target.clone(),
+        many => format!("{} songs", many.len()),
+    };
+    let label = if over_queue { format!("Add to queue: {title}") } else { title };
+    let chip = container(text::body(label)).padding([6, 10]).class(palette::popover());
+    container(chip)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding([at.y + 18.0, 0.0, 0.0, at.x + 14.0])
+        .into()
+}
+
 fn track_drag_message(event: cosmic::iced::Event, _status: cosmic::iced::event::Status, _id: cosmic::iced::window::Id) -> Option<Message> {
     use cosmic::iced::{Event, mouse};
     match event {
         Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::TrackMove(position)),
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Message::TrackPress),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::TrackRelease),
         _ => None,
     }
