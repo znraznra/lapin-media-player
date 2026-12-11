@@ -64,7 +64,7 @@ fn column_widths(saved: [u16; 2]) -> [f32; 2] {
 
 /// A column heading cut to one line.
 fn heading_label<'a>(label: &'a str, width: Length) -> Element<'a, Message> {
-    text::caption(label).width(width).ellipsize(ONE_LINE).wrapping(cosmic::iced::core::text::Wrapping::None).into()
+    text::caption(label).width(width).ellipsize(ONE_LINE).into()
 }
 
 /// The strip between two column headings that drags the edge between them.
@@ -184,8 +184,8 @@ fn card_chosen<'a>(cover: Option<widget::image::Handle>, glyph: Option<&'static 
     let face = column::with_capacity(3)
         .width(Length::Fixed(PICTURE))
         .push(container(picture).padding([0, 0, 6, 0]))
-        .push(palette::strong(title).width(Length::Fixed(PICTURE)).ellipsize(ONE_LINE).wrapping(cosmic::iced::core::text::Wrapping::None))
-        .push(palette::caption(sub).width(Length::Fixed(PICTURE)).ellipsize(ONE_LINE).wrapping(cosmic::iced::core::text::Wrapping::None));
+        .push(palette::strong(title).width(Length::Fixed(PICTURE)).ellipsize(ONE_LINE))
+        .push(palette::caption(sub).width(Length::Fixed(PICTURE)).ellipsize(ONE_LINE));
     let class = if chosen { palette::row(false, true) } else { palette::card_button() };
     let button = button::custom(face).width(Length::Fixed(CARD)).padding(6).class(class).on_press(open);
     widget::mouse_area(button).on_right_press(menu).into()
@@ -472,25 +472,24 @@ impl App {
         for (i, &t) in tracks.iter().enumerate() {
             let lead: Element<'a, Message> = if numbered {
                 let n = if t.meta.number > 0 { t.meta.number as usize } else { i + 1 };
-                container(text::body(n.to_string()).ellipsize(ONE_LINE).wrapping(cosmic::iced::core::text::Wrapping::None)).width(Length::Fixed(LEAD_W)).into()
+                container(text::body(n.to_string()).ellipsize(ONE_LINE)).width(Length::Fixed(LEAD_W)).into()
             } else {
                 let kind = if t.kind == Kind::Video { "video-x-generic-symbolic" } else { "audio-x-generic-symbolic" };
                 container(crate::icons::icon(kind, 16)).width(Length::Fixed(LEAD_W)).into()
             };
-            // title and artist share the width, the title getting more, and each is cut with an ellipsis
             let title = row::with_capacity(2)
                 .spacing(6)
                 .align_y(Alignment::Center)
-                .push(text::body(t.title.clone()).width(Length::FillPortion(3)).ellipsize(ONE_LINE).wrapping(cosmic::iced::core::text::Wrapping::None))
-                .push(text::caption(t.artist.clone()).width(Length::FillPortion(2)).ellipsize(ONE_LINE).wrapping(cosmic::iced::core::text::Wrapping::None));
+                .push(text::body(t.title.clone()).ellipsize(ONE_LINE))
+                .push(text::caption(t.artist.clone()).ellipsize(ONE_LINE));
             let time = if t.meta.duration > 0 { crate::fmt_time(f64::from(t.meta.duration)) } else { String::new() };
             let content = row::with_capacity(4)
                 .spacing(EDGE_W)
                 .align_y(Alignment::Center)
                 .push(lead)
                 .push(container(title).width(Length::Fill).clip(true))
-                .push(container(text::caption(t.album.clone()).width(Length::Fill).ellipsize(ONE_LINE).wrapping(cosmic::iced::core::text::Wrapping::None)).width(Length::Fixed(album_w)).clip(true))
-                .push(container(text::caption(time).width(Length::Fill).ellipsize(ONE_LINE).wrapping(cosmic::iced::core::text::Wrapping::None)).width(Length::Fixed(time_w)).clip(true));
+                .push(text::caption(t.album.clone()).width(Length::Fixed(album_w)).ellipsize(ONE_LINE))
+                .push(text::caption(time).width(Length::Fixed(time_w)).ellipsize(ONE_LINE));
             let key = t.path.to_string_lossy().into_owned();
             let fav = self.favourites.contains(&key);
             let target = items[i].target.clone();

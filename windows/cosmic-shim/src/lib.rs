@@ -6,6 +6,7 @@
 //! The player's code says `cosmic::...` on every platform. Cargo gives this
 //! crate that name on Windows only; libcosmic is used everywhere else.
 
+mod ellipsis;
 mod style;
 pub mod theme;
 pub mod widget;

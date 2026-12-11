@@ -43,3 +43,4 @@ Everything is kept in `~/.config/dev.lapinux.MediaPlayer`. On Windows the same f
 - `curl` is a package dependency (radio directory and logos).
 - Tags and lengths are read in-process with `lofty`; `ffprobe` is the fallback for formats `lofty` cannot read. The Properties panel is read with libmpv. `ffmpeg` writes tags (covers are scaled in-process with `image`).
 - Windows: `libmpv-2.dll` is loaded when the player starts (`src/mpv_ffi.rs`), so building needs no mpv files. The release bundle ships `libmpv-2.dll` with `THIRD-PARTY-NOTICES.txt` and the licence texts from `packaging/windows/`. FFmpeg is not bundled: on Windows, tag writing and the fallback for Matroska, WebM and AVI need `ffmpeg.exe` and `ffprobe.exe` installed and on the PATH.
+- Windows: the player draws through `windows/cosmic-shim` on upstream iced, which has no text ellipsis. The shim shortens one-line text itself (`windows/cosmic-shim/src/ellipsis.rs`; `cargo test -p cosmic-shim`).

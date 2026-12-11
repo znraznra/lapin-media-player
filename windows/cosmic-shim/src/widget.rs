@@ -211,67 +211,102 @@ pub mod text {
     /// Text as the player builds it. Its colour comes from a theme class. The
     /// two parameters are libcosmic's theme and renderer, kept for the names.
     pub struct Text<'a, T = Theme, R = Renderer> {
-        inner: iced::widget::Text<'a, Theme, Renderer>,
+        content: Cow<'a, str>,
+        size: Option<iced::Pixels>,
+        font: Option<iced::Font>,
+        width: Length,
+        height: Length,
+        wrapping: Wrapping,
+        align_x: Alignment,
+        align_y: iced::alignment::Vertical,
+        class: Option<theme::Text>,
+        ellipsis: bool,
         _marker: std::marker::PhantomData<(T, R)>,
     }
 
     impl<'a, T, R> Text<'a, T, R> {
-        fn wrap(inner: iced::widget::Text<'a, Theme, Renderer>) -> Self {
-            Self { inner, _marker: std::marker::PhantomData }
+        pub fn size(mut self, size: impl Into<iced::Pixels>) -> Self {
+            self.size = Some(size.into());
+            self
         }
 
-        pub fn size(self, size: impl Into<iced::Pixels>) -> Self {
-            Self::wrap(self.inner.size(size))
+        pub fn font(mut self, font: impl Into<iced::Font>) -> Self {
+            self.font = Some(font.into());
+            self
         }
 
-        pub fn font(self, font: impl Into<iced::Font>) -> Self {
-            Self::wrap(self.inner.font(font))
+        pub fn width(mut self, width: impl Into<Length>) -> Self {
+            self.width = width.into();
+            self
         }
 
-        pub fn width(self, width: impl Into<Length>) -> Self {
-            Self::wrap(self.inner.width(width))
+        pub fn height(mut self, height: impl Into<Length>) -> Self {
+            self.height = height.into();
+            self
         }
 
-        pub fn height(self, height: impl Into<Length>) -> Self {
-            Self::wrap(self.inner.height(height))
+        pub fn wrapping(mut self, wrapping: Wrapping) -> Self {
+            self.wrapping = wrapping;
+            self
         }
 
-        pub fn wrapping(self, wrapping: Wrapping) -> Self {
-            Self::wrap(self.inner.wrapping(wrapping))
+        pub fn class(mut self, class: impl Into<theme::Text>) -> Self {
+            self.class = Some(class.into());
+            self
         }
 
-        pub fn class(self, class: impl Into<theme::Text>) -> Self {
-            let class: theme::Text = class.into();
-            Self::wrap(self.inner.style(move |theme: &Theme| iced::widget::text::Style { color: class.color(theme) }))
+        /// One line, cut with "…" where it does not fit. Upstream iced has no
+        /// ellipsis, so such text is drawn by this crate's own widget.
+        pub fn ellipsize(mut self, ellipsize: Ellipsize) -> Self {
+            self.ellipsis = matches!(ellipsize, Ellipsize::End(_));
+            self
         }
 
-        /// Text that is to stay on one line is cut by its box. There is no
-        /// ellipsis mark on Windows yet: the text is clipped instead.
-        pub fn ellipsize(self, ellipsize: Ellipsize) -> Self {
-            let wrapping = match ellipsize {
-                Ellipsize::None => Wrapping::Word,
-                Ellipsize::End(_) => Wrapping::None,
+        pub fn align_x(mut self, alignment: impl Into<iced::alignment::Horizontal>) -> Self {
+            self.align_x = match alignment.into() {
+                iced::alignment::Horizontal::Left => Alignment::Left,
+                iced::alignment::Horizontal::Center => Alignment::Center,
+                iced::alignment::Horizontal::Right => Alignment::Right,
             };
-            Self::wrap(self.inner.wrapping(wrapping))
+            self
         }
 
-        pub fn align_x(self, alignment: impl Into<iced::alignment::Horizontal>) -> Self {
-            let alignment = match alignment.into() {
-                iced::alignment::Horizontal::Left => iced::widget::text::Alignment::Left,
-                iced::alignment::Horizontal::Center => iced::widget::text::Alignment::Center,
-                iced::alignment::Horizontal::Right => iced::widget::text::Alignment::Right,
-            };
-            Self::wrap(self.inner.align_x(alignment))
-        }
-
-        pub fn align_y(self, alignment: impl Into<iced::alignment::Vertical>) -> Self {
-            Self::wrap(self.inner.align_y(alignment))
+        pub fn align_y(mut self, alignment: impl Into<iced::alignment::Vertical>) -> Self {
+            self.align_y = alignment.into();
+            self
         }
     }
 
     impl<'a, M: 'a, T: 'a, R: 'a> From<Text<'a, T, R>> for Element<'a, M> {
         fn from(text: Text<'a, T, R>) -> Self {
-            text.inner.into()
+            if text.ellipsis {
+                return Element::new(crate::ellipsis::Ellipsized {
+                    content: text.content,
+                    size: text.size,
+                    font: text.font,
+                    width: text.width,
+                    height: text.height,
+                    align_x: text.align_x,
+                    align_y: text.align_y,
+                    class: text.class,
+                });
+            }
+            let mut plain = iced::widget::Text::<Theme, Renderer>::new(text.content)
+                .width(text.width)
+                .height(text.height)
+                .wrapping(text.wrapping)
+                .align_x(text.align_x)
+                .align_y(text.align_y);
+            if let Some(size) = text.size {
+                plain = plain.size(size);
+            }
+            if let Some(font) = text.font {
+                plain = plain.font(font);
+            }
+            if let Some(class) = text.class {
+                plain = plain.style(move |theme: &Theme| iced::widget::text::Style { color: class.color(theme) });
+            }
+            plain.into()
         }
     }
 
@@ -294,7 +329,19 @@ pub mod text {
 
     fn sized<'a>(s: impl Into<Cow<'a, str>>, size: f32) -> Text<'a> {
         let s: Cow<'a, str> = s.into();
-        Text::wrap(iced::widget::text(s).size(size))
+        Text {
+            content: s,
+            size: Some(size.into()),
+            font: None,
+            width: Length::Shrink,
+            height: Length::Shrink,
+            wrapping: Wrapping::default(),
+            align_x: Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            class: None,
+            ellipsis: false,
+            _marker: std::marker::PhantomData,
+        }
     }
 
     /// Body text, 14 px.
