@@ -29,11 +29,18 @@ pub fn subscription(roots: Vec<PathBuf>) -> Subscription<()> {
     })
 }
 
+/// Downloads in progress and folder bookkeeping, which the library never shows.
+fn ignored(path: &std::path::Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
+    [".tmp", ".part", ".crdownload"].iter().any(|ext| name.ends_with(ext)) || name == "desktop.ini" || name == "thumbs.db"
+}
+
 async fn watch(roots: Vec<PathBuf>, mut out: mpsc::Sender<()>) {
     let (tx, mut changes) = mpsc::unbounded::<()>();
     let mut watcher = match notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if let Ok(event) = event {
-            if matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)) {
+            let relevant = event.paths.is_empty() || event.paths.iter().any(|p| !ignored(p));
+            if relevant && matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)) {
                 let _ = tx.unbounded_send(());
             }
         }

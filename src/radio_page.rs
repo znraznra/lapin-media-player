@@ -230,10 +230,20 @@ impl App {
         self.awaiting_start = true;
     }
 
-    pub(super) fn play_station(&mut self, i: usize) {
-        if let Some(s) = self.stations.get(i).cloned() {
-            self.play_stream(s);
-            self.station = Some(i);
+    pub(super) fn play_station(&mut self, i: usize) -> Task<Message> {
+        let Some(s) = self.stations.get(i).cloned() else { return Task::none() };
+        let logo = s.logo.clone();
+        self.play_stream(s);
+        self.station = Some(i);
+        self.want_logo_if_missing(logo)
+    }
+
+    /// A station's logo is fetched when it plays and it is not on this computer yet.
+    fn want_logo_if_missing(&self, logo: String) -> Task<Message> {
+        if logo.is_empty() || self.radio.logos.contains_key(&logo) {
+            Task::none()
+        } else {
+            self.want_logo(logo)
         }
     }
 
@@ -304,10 +314,12 @@ impl App {
                 if let Some(found) = self.radio.results.get(i) {
                     let s = found.station();
                     match self.stations.iter().position(|x| x.url == s.url) {
-                        Some(saved) => self.play_station(saved),
+                        Some(saved) => return self.play_station(saved),
                         None => {
+                            let logo = s.logo.clone();
                             self.play_stream(s.clone());
                             self.radio.trying = Some((self.playback, s));
+                            return self.want_logo_if_missing(logo);
                         }
                     }
                 }

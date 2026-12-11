@@ -728,6 +728,8 @@ struct App {
     scanning: bool,
     /// A library folder changed while a scan was running: scan again when it ends.
     rescan_due: bool,
+    /// Look again was asked for: read the tags of every file, not only new ones.
+    full_rescan: bool,
     stations: Vec<Station>,
     section: Section,
     menu: Option<Menu>,
@@ -2259,8 +2261,8 @@ impl App {
             centre = centre.push(container(palette::caption("Live")).padding([4, 0, 0, 0]));
         }
         let mut card = row::with_capacity(3).spacing(12).align_y(Alignment::Center);
-        let art: Element<'_, Message> = match self.station_logo() {
-            Some(logo) => lapin_ux_ui::a11y::hidden(cosmic::widget::image(logo).width(40).height(40)),
+        let art: Element<'_, Message> = match self.station_logo().or_else(|| self.playing_cover()) {
+            Some(picture) => lapin_ux_ui::a11y::hidden(cosmic::widget::image(picture).width(40).height(40)),
             None => container(crate::icons::cover("audio-x-generic-symbolic", 20))
                 .width(Length::Fixed(40.0))
                 .height(Length::Fixed(40.0))
@@ -3127,7 +3129,7 @@ impl App {
                 }
             }
             Message::PlayList(items, i) => self.play_list(items.as_ref().clone(), i),
-            Message::PlayStation(i) => self.play_station(i),
+            Message::PlayStation(i) => return self.play_station(i),
             Message::PlayPause => return self.do_action(Action::PlayPause),
             Message::Next => return self.do_action(Action::Next),
             Message::Prev => return self.do_action(Action::Prev),
@@ -3297,7 +3299,7 @@ impl App {
             Message::PickStation(i) => {
                 let key = format!("station:{i}");
                 if self.double_pick(&key) {
-                    self.play_station(i);
+                    return self.play_station(i);
                 } else {
                     self.picked = Some(key);
                 }
@@ -3438,8 +3440,16 @@ impl App {
                 if skipped > 0 {
                     self.notice = Some(format!("{skipped} folder{} or file{} in the library folders could not be read, so some items may be missing.", if skipped == 1 { "" } else { "s" }, if skipped == 1 { "" } else { "s" }));
                 }
-                let next = self.enrich(&t);
-                self.set_tracks(t);
+                // a re-read that finds the same files changes nothing, so it costs no more than the walk
+                let full = std::mem::take(&mut self.full_rescan);
+                let unchanged = !full && self.tracks.len() == t.len() && self.tracks.iter().zip(&t).all(|(a, b)| a.path == b.path);
+                let next = if unchanged {
+                    Task::none()
+                } else {
+                    let next = self.enrich(&t);
+                    self.set_tracks(t);
+                    next
+                };
                 if std::mem::take(&mut self.rescan_due) {
                     return Task::batch([next, self.start_scan()]);
                 }
@@ -3502,7 +3512,10 @@ impl App {
                 self.save_settings();
                 return self.start_scan();
             }
-            Message::Rescan => return self.start_scan(),
+            Message::Rescan => {
+                self.full_rescan = true;
+                return self.start_scan();
+            }
             Message::LibraryChanged => {
                 if self.scanning {
                     self.rescan_due = true;
@@ -3625,6 +3638,7 @@ impl cosmic::Application for App {
             tracks: Vec::new(),
             scanning: true,
             rescan_due: false,
+            full_rescan: false,
             stations: Vec::new(),
             section: Section::ListenNow,
             menu: None,
