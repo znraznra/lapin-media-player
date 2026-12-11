@@ -4367,6 +4367,8 @@ fn main() -> cosmic::iced::Result {
             return Ok(());
         }
     }
+    // after the instance check, so a second copy never moves folders
+    engine::migrate_config_dir();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .log_internal_errors(false)

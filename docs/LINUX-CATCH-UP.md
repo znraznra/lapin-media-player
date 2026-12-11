@@ -1,19 +1,20 @@
 # Linux catch-up
 
-Written 2026-12-11, comparing the branch `windows-port-step1` with `main` at
-`aa1b5ae`. Delete this file once the Linux build has caught up.
+Written 2026-12-11 for the branch `windows-port-step1`, which includes `main` up
+to `aa1b5ae`. Delete this file once the Linux build has caught up.
 
-The player's code is shared, so merging this branch gives Linux most of the work.
+The player's code is shared, so this branch already gives Linux most of the work.
 What is left is to build it, test it and decide a few things. **None of it has
 been compiled or run on Linux.**
 
-## 1. Bring the branch up to date
+## 1. Get the branch
 
-`main` has two commits this branch lacks (carrying an install under the old name
-over to Leapy). Merging `main` into the branch gives one conflict, in
-`src/main.rs`. Keep both sides' intent.
+```sh
+git fetch origin
+git switch windows-port-step1
+```
 
-## 2. What arrives with the merge
+## 2. What arrives with the branch
 
 Behaviour:
 
