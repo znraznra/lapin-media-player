@@ -10,6 +10,9 @@ fn main() {
         // the name Task Manager and the file's details show
         res.set("ProductName", "Leapy");
         res.set("FileDescription", "Leapy");
+        // lets the graphics drivers see the two requests in main.rs
+        println!("cargo:rustc-link-arg=/EXPORT:NvOptimusEnablement,DATA");
+        println!("cargo:rustc-link-arg=/EXPORT:AmdPowerXpressRequestHighPerformance,DATA");
         res.compile().expect("the app icon could not be embedded in the program");
     }
 }

@@ -7,13 +7,27 @@
 // A desktop program: Windows opens no console window behind the player.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+// Computers with two graphics chips give a program the power-saving one unless
+// it asks for the other, with these two names. The system's graphics settings
+// can still choose otherwise for this program.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+#[used]
+#[allow(non_upper_case_globals)]
+pub static NvOptimusEnablement: u32 = 1;
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+#[used]
+#[allow(non_upper_case_globals)]
+pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
+
 mod advanced;
 mod catalog;
 mod folder_watch;
 #[cfg(unix)]
 mod direct;
 #[cfg(not(unix))]
-#[path = "direct_none.rs"]
+#[path = "direct_windows.rs"]
 mod direct;
 mod engine;
 #[cfg(not(unix))]
@@ -908,6 +922,9 @@ struct App {
     frame_shown: u64,
     /// The video engine draws on the graphics card (the experimental setting).
     direct: bool,
+    /// Windows: the graphics card drawing video, none when the processor does.
+    #[cfg(windows)]
+    drawer: Option<String>,
     /// Set while in full screen, read by the video engine's thread.
     full_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Size of the picture area in pixels, read by the video engine's thread.
@@ -1581,6 +1598,8 @@ impl App {
                 }
             }
             video::Out::Direct(on) => self.direct = on,
+            #[cfg(windows)]
+            video::Out::Drawer(card) => self.drawer = card,
             video::Out::Frame(picture, ticket) => {
                 // until the new file starts, a picture on its way belongs to the one before
                 if self.video_on && !self.awaiting_start {
@@ -3735,6 +3754,8 @@ impl cosmic::Application for App {
             frame_sent: 0,
             frame_shown: 0,
             direct: false,
+            #[cfg(windows)]
+            drawer: None,
             full_flag: Default::default(),
             video_size: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(video::pack_size(0, 0))),
             last_activity: std::time::Instant::now(),

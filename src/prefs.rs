@@ -85,6 +85,9 @@ pub(super) enum Msg {
     AddLine,
     RemoveLine(usize),
     ImportConf,
+    /// Windows: opens the system's graphics settings.
+    #[cfg(windows)]
+    GraphicsSettings,
     UsualShotFolder,
     ChangeKey(&'static str),
     ResetKey(&'static str),
@@ -138,6 +141,17 @@ fn next_of(list: &[(&str, &str)], name: &str) -> String {
 }
 
 /// A small dim heading between groups of settings.
+/// The system's page for choosing which graphics card a program gets.
+#[cfg(windows)]
+fn open_graphics_settings() {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let (verb, page) = (wide("open"), wide("ms-settings:display-advancedgraphics"));
+    // SAFETY: both strings are NUL-terminated and live across the call.
+    unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), page.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+}
+
 fn heading<'a>(label: &'static str) -> Element<'a, Message> {
     container(crate::palette::caption(label).size(13).font(cosmic::font::semibold())).padding([8, 0, 0, 0]).into()
 }
@@ -618,6 +632,8 @@ impl App {
                 }
             }
             Msg::ImportConf => self.import_conf(),
+            #[cfg(windows)]
+            Msg::GraphicsSettings => open_graphics_settings(),
             Msg::UsualShotFolder => self.change_settings(|s| s.shot_folder.clear()),
             Msg::ChangeKey(id) => self.prefs.capturing = Some(id),
             Msg::ResetKey(id) => {
@@ -784,13 +800,26 @@ impl App {
         let s = &self.settings;
         let mut out = vec![
             toggle("Use the graphics card to play video", s.gpu_video, Message::Toggle(Switch::GpuVideo)),
-            toggle("Send video straight to the screen (experimental)", s.direct_video, Message::Toggle(Switch::DirectVideo)),
-            note("Needs the graphics card switch above. Turn it off if video looks wrong. While it works, Video scaling has no effect."),
             toggle("Smooth interlaced video", s.deinterlace, Message::Toggle(Switch::Deinterlace)),
             choice("Video scaling", video::SCALINGS[video::scaling_index(&s.scaling)].0, Choice::Scaling),
             choice("Picture shape", video::ASPECTS[settings::index_of(&video::ASPECTS, &s.aspect)].0, Choice::Aspect),
             heading("Colour"),
         ];
+        #[cfg(windows)]
+        {
+            let drawn = match &self.drawer {
+                Some(card) if s.gpu_video => format!("Video is drawn by {card}."),
+                _ => "Video is drawn by the processor.".to_string(),
+            };
+            out.insert(1, note(drawn));
+            out.insert(2, crate::palette::plain("Choose the graphics card").on_press(Message::Pref(Msg::GraphicsSettings)).into());
+            out.insert(3, note("Opens the system's graphics settings, where you can pick a card for Leapy. Restart Leapy afterwards."));
+        }
+        // only Linux can send pictures straight to the screen
+        if cfg!(unix) {
+            out.insert(1, toggle("Send video straight to the screen (experimental)", s.direct_video, Message::Toggle(Switch::DirectVideo)));
+            out.insert(2, note("Needs the graphics card switch above. Turn it off if video looks wrong. While it works, Video scaling has no effect."));
+        }
         let colours = s.picture_colours();
         for (i, colour) in video::COLOURS.iter().enumerate() {
             out.push(step_row(colour.name(), video::colour_label(colours[i]), move |dir| Msg::Colour(i, dir)));

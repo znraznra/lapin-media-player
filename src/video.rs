@@ -62,6 +62,9 @@ pub enum Out {
     Frame(Picture, Arc<Ticket>),
     /// Sent as an engine starts: true when mpv draws on the graphics card.
     Direct(bool),
+    /// Windows: sent as an engine starts, the card that draws, if one does.
+    #[cfg(windows)]
+    Drawer(Option<String>),
     /// libmpv could not start; the window falls back to mpv's own window.
     Unavailable(String),
 }
@@ -885,10 +888,18 @@ impl Player {
         if size.0 == 0 || size.1 == 0 {
             return;
         }
+        #[cfg(windows)]
+        if self.card.is_some() {
+            return self.start_read(size, out);
+        }
         let picture = match &mut self.card {
             #[cfg(unix)]
             Some(card) if self.on_screen => card.screen(self.rc, size).map(Picture::Surface),
+            #[cfg(unix)]
             Some(card) => card.copy(self.rc, size, &mut self.buf).then(|| image(size, &mut self.buf)),
+            // handled above
+            #[cfg(windows)]
+            Some(_) => return,
             None => software_picture(self.rc, size, &mut self.buf).then(|| image(size, &mut self.buf)),
         };
         let Some(picture) = picture else {
@@ -901,6 +912,46 @@ impl Player {
         self.last = size;
         self.owed = false;
         let _ = out.out.send(Out::Frame(picture, Ticket::take(&out.pending)));
+    }
+
+    /// Whether the graphics card still owes a picture it was asked for.
+    fn reading(&self) -> bool {
+        #[cfg(windows)]
+        return self.card.as_ref().is_some_and(Direct::reading);
+        #[cfg(unix)]
+        false
+    }
+
+    /// Windows: draws on the card and asks for the pixels. The picture before,
+    /// if the card still holds it, is collected and sent first.
+    #[cfg(windows)]
+    fn start_read(&mut self, size: (u32, u32), out: &Shared) {
+        self.collect(out, true);
+        if self.card.as_mut().is_some_and(|card| card.start(self.rc, size)) {
+            self.last = size;
+            self.owed = false;
+        } else {
+            self.owed = true;
+            self.failed_draws += 1;
+        }
+    }
+
+    /// Windows: sends the picture the card was asked for, once it is ready, or
+    /// waits for it when `wait` is set.
+    #[cfg(windows)]
+    fn collect(&mut self, out: &Shared, wait: bool) {
+        let Some(card) = self.card.as_mut() else { return };
+        match card.finish(&mut self.buf, wait) {
+            Ok(Some(size)) => {
+                self.failed_draws = 0;
+                let _ = out.out.send(Out::Frame(image(size, &mut self.buf), Ticket::take(&out.pending)));
+            }
+            Ok(None) => {}
+            Err(()) => {
+                self.owed = true;
+                self.failed_draws += 1;
+            }
+        }
     }
 }
 
@@ -1041,7 +1092,7 @@ fn start_player(gpu: bool, wake: *mut c_void, nudge: Option<std_mpsc::Sender<Msg
         .and_then(|card| Player::start(gpu, wake, Some(card), false));
         match started {
             Ok(player) => return Ok(player),
-            Err(why) => tracing::warn!("video cannot be sent straight to the screen: {why}"),
+            Err(why) => tracing::warn!("video is not drawn on the graphics card: {why}"),
         }
     }
     Player::start(gpu, wake, None, false)
@@ -1084,12 +1135,16 @@ fn run(rx: std_mpsc::Receiver<Msg>, wake: *mut c_void, gpu: bool, nudge: Option<
         }
     };
     let _ = out.out.send(Out::Direct(player.card.is_some()));
+    #[cfg(windows)]
+    let _ = out.out.send(Out::Drawer(player.card.as_ref().map(|card| card.name().to_string())));
     let _ = out.out.send(Out::Event(Event::Ready(engine)));
     'serve: loop {
         // Everything already waiting is handled before the next picture: one
         // message per picture let libmpv's many wake-ups pile up while drawing
         // was slow, and a pause or a seek then waited seconds behind them.
-        let mut next = match rx.recv_timeout(Duration::from_millis(100)) {
+        // a picture on its way from the graphics card is looked for again soon
+        let nap = if player.reading() { 2 } else { 100 };
+        let mut next = match rx.recv_timeout(Duration::from_millis(nap)) {
             Ok(msg) => Some(msg),
             // A timeout is the moment to notice the box changed size.
             Err(std_mpsc::RecvTimeoutError::Timeout) => None,
@@ -1114,6 +1169,8 @@ fn run(rx: std_mpsc::Receiver<Msg>, wake: *mut c_void, gpu: bool, nudge: Option<
             let _ = out.out.send(Out::Unavailable("The video picture could not be drawn.".into()));
             break;
         }
+        #[cfg(windows)]
+        player.collect(&out, false);
     }
 }
 
@@ -1155,8 +1212,10 @@ pub fn subscription(gpu: bool, card: bool, size: Arc<AtomicU64>, full: Arc<Atomi
         let size = key.size.clone();
         let full = key.full.clone();
         let gpu = key.gpu;
-        // drawing on the card is only for video the card also decodes
-        let card = gpu && key.card;
+        // drawing on the card is only for video the card also decodes. On
+        // Windows it is how video is drawn; the switch is for sending pictures
+        // straight to the screen, which only Linux offers.
+        let card = gpu && (key.card || cfg!(windows));
         stream::channel(16, move |mut sink: futures::channel::mpsc::Sender<Out>| async move {
             use futures::SinkExt;
             let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
@@ -1251,6 +1310,8 @@ pub fn audio_subscription() -> Subscription<Event> {
                             Out::Unavailable(why) => Event::Failed(why),
                             // the music engine draws no pictures
                             Out::Frame(..) | Out::Direct(_) => continue,
+                            #[cfg(windows)]
+                            Out::Drawer(_) => continue,
                         };
                         let _ = sink.send(event).await;
                     }

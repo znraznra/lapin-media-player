@@ -13,6 +13,8 @@ Music, radio and the video fallback play through libmpv inside the player, on a 
 When libmpv cannot start video in the window, video falls back to a separate libmpv window (`--wayland-app-id=dev.lapinux.Leapy.Video`), with a notice.
 
 
+On Windows, video is drawn on a dedicated graphics card when there is one (`src/direct_windows.rs`): mpv draws with OpenGL into a hidden buffer and the finished pixels are read back for the window, so the controls still lie over the picture. Nothing is sent straight to the screen. Intel's built-in UHD and HD graphics, software OpenGL and the "Use the graphics card" switch being off all leave drawing to mpv's software renderer. The program asks drivers for the high-performance card; the system's graphics settings (Settings > Video > Choose the graphics card) can choose otherwise, and the card is picked when the player starts.
+
 ## Video in the window
 
 - Video in the window runs through libmpv (the player's own loader in `src/mpv_ffi.rs`, loaded at start-up). The queue and MPRIS belong to the app and send their commands to whichever engine is playing. The same libmpv plays music, radio and the video fallback (see Engine above). The output device choice applies to both. The package's own libmpv (see above) is needed both to build the package and to run it.
