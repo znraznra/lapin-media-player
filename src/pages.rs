@@ -467,19 +467,20 @@ impl App {
                 let kind = if t.kind == Kind::Video { "video-x-generic-symbolic" } else { "audio-x-generic-symbolic" };
                 container(crate::icons::icon(kind, 16)).width(Length::Fixed(LEAD_W)).into()
             };
+            // title and artist share the width, the title getting more, and each is cut with an ellipsis
             let title = row::with_capacity(2)
                 .spacing(6)
                 .align_y(Alignment::Center)
-                .push(text::body(t.title.clone()).ellipsize(ONE_LINE))
-                .push(text::caption(t.artist.clone()).ellipsize(ONE_LINE));
+                .push(text::body(t.title.clone()).width(Length::FillPortion(3)).ellipsize(ONE_LINE))
+                .push(text::caption(t.artist.clone()).width(Length::FillPortion(2)).ellipsize(ONE_LINE));
             let time = if t.meta.duration > 0 { crate::fmt_time(f64::from(t.meta.duration)) } else { String::new() };
             let content = row::with_capacity(4)
                 .spacing(EDGE_W)
                 .align_y(Alignment::Center)
                 .push(lead)
                 .push(container(title).width(Length::Fill).clip(true))
-                .push(text::caption(t.album.clone()).width(Length::Fixed(album_w)).ellipsize(ONE_LINE))
-                .push(text::caption(time).width(Length::Fixed(time_w)).ellipsize(ONE_LINE));
+                .push(container(text::caption(t.album.clone()).width(Length::Fill).ellipsize(ONE_LINE)).width(Length::Fixed(album_w)).clip(true))
+                .push(container(text::caption(time).width(Length::Fill).ellipsize(ONE_LINE)).width(Length::Fixed(time_w)).clip(true));
             let key = t.path.to_string_lossy().into_owned();
             let fav = self.favourites.contains(&key);
             let target = items[i].target.clone();
