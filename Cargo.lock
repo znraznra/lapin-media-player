@@ -3521,6 +3521,7 @@ dependencies = [
  "libcosmic",
  "libloading",
  "lofty",
+ "notify",
  "serde",
  "serde_json",
  "tokio",

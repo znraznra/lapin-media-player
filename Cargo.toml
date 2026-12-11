@@ -18,6 +18,8 @@ serde_json = "1"
 tokio = { version = "1.47", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "process", "signal", "net", "io-util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "tracing-log"] }
+# Watching the library folders, so changes show without a restart
+notify = "8"
 # Checking station addresses from the radio directory
 url = "2.5.8"
 # Video straight from the graphics card: its libraries are loaded when first

@@ -9,6 +9,7 @@
 
 mod advanced;
 mod catalog;
+mod folder_watch;
 #[cfg(unix)]
 mod direct;
 #[cfg(not(unix))]
@@ -622,6 +623,8 @@ enum Message {
     Toggle(Switch),
     RemoveFolder(usize),
     Rescan,
+    /// The library folders have settled after a change.
+    LibraryChanged,
     ResetPlays,
     /// A file dialog answered: the job, and the chosen path or why it could not open.
     Picked(pick::Job, u64, pick::Picked),
@@ -723,6 +726,8 @@ struct App {
     history_problem: Option<String>,
     tracks: Vec<Track>,
     scanning: bool,
+    /// A library folder changed while a scan was running: scan again when it ends.
+    rescan_due: bool,
     stations: Vec<Station>,
     section: Section,
     menu: Option<Menu>,
@@ -3435,6 +3440,9 @@ impl App {
                 }
                 let next = self.enrich(&t);
                 self.set_tracks(t);
+                if std::mem::take(&mut self.rescan_due) {
+                    return Task::batch([next, self.start_scan()]);
+                }
                 return next;
             }
             Message::Tagged(id, t) => {
@@ -3495,6 +3503,13 @@ impl App {
                 return self.start_scan();
             }
             Message::Rescan => return self.start_scan(),
+            Message::LibraryChanged => {
+                if self.scanning {
+                    self.rescan_due = true;
+                    return Task::none();
+                }
+                return self.start_scan();
+            }
             Message::ResetPlays => {
                 self.plays.clear();
                 self.played.clear();
@@ -3609,6 +3624,7 @@ impl cosmic::Application for App {
             history_problem: None,
             tracks: Vec::new(),
             scanning: true,
+            rescan_due: false,
             stations: Vec::new(),
             section: Section::ListenNow,
             menu: None,
@@ -3805,6 +3821,8 @@ impl cosmic::Application for App {
         if self.col_drag.is_some() || self.queue_drag.is_some() {
             subs.push(cosmic::iced::event::listen_with(column_drag_message));
         }
+        // a change in the library folders reads the library again
+        subs.push(folder_watch::subscription(self.settings.roots()).map(|()| Message::LibraryChanged));
         // Ctrl and Shift held down choose several rows, and the pointer's place is kept for menus
         subs.push(cosmic::iced::event::listen_with(input_message));
         // a track row under the pointer, or a drag from one, follows the pointer
