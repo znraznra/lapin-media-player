@@ -617,12 +617,15 @@ dependencies = [
 name = "cosmic-shim"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "iced",
  "iced_core",
  "iced_runtime",
  "num-traits",
  "rfd",
+ "tokio",
  "url",
+ "zbus",
 ]
 
 [[package]]

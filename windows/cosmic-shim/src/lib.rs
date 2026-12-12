@@ -7,6 +7,8 @@
 //! that name. The folder is called `windows` from when only Windows used it.
 
 mod ellipsis;
+#[cfg(unix)]
+mod portal;
 mod style;
 pub mod theme;
 pub mod widget;

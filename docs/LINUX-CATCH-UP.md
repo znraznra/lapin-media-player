@@ -38,7 +38,11 @@ Linux now uses iced 0.14 like the Windows build (see the exception in `CLAUDE.md
 - [ ] File dialogs show the right types, including capital endings (`SONG.MP3`).
 - [ ] Video in the window and in full screen, with the graphics card switch on and
       off; music, radio, MPRIS, media keys, Trash, Show in folder, File types.
-- [ ] The theme follows the desktop's light or dark mode.
+- [ ] The theme follows the desktop's light or dark mode: at start (set the
+      desktop to light first) and while the player runs. It is read from the
+      desktop portal (`color-scheme`) and COSMIC's `is_dark` file, never written.
+- [ ] The subtitle font in mpv is the desktop's interface font (portal key
+      `org.gnome.desktop.interface font-name`), "sans-serif" without a portal.
 - [ ] Ellipsis on long titles, small windows float at a fixed size, quitting
       saves positions and settings, large libraries are watched without trouble.
 
