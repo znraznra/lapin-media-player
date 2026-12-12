@@ -3265,8 +3265,8 @@ impl App {
                 }
             }
             Message::WindowSized(asked) => {
-                // libcosmic fixed the minimum and maximum to the size it asked
-                // for. They stay until the window gets there: a desktop that
+                // The minimum and maximum are fixed to the size asked for (Linux;
+                // the Windows switch sizes the window itself). They stay until the window gets there: a desktop that
                 // flags floating windows as tiled ignores the app's own resize
                 // and only moves the window into its limits. Wait a short while
                 // at most, so the window can still be resized by hand.
@@ -3278,10 +3278,17 @@ impl App {
                 self.pending_size = None;
                 self.held_size = Some(asked);
                 let n = self.size_switch;
-                return Task::future(async move {
+                let release = Task::future(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     cosmic::Action::App(Message::ReleaseLimits(n))
                 });
+                #[cfg(unix)]
+                if let Some(id) = self.core.main_window_id() {
+                    use cosmic::iced::window;
+                    let hold = window::set_min_size(id, Some(asked)).chain(window::set_max_size(id, Some(asked))).chain(window::resize(id, asked));
+                    return Task::batch([hold, release]);
+                }
+                return release;
             }
             Message::ReleaseLimits(n) => {
                 if n == self.size_switch && self.held_size.is_some() {

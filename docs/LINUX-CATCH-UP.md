@@ -31,7 +31,8 @@ Linux now uses iced 0.14 like the Windows build (see the exception in `CLAUDE.md
 - [ ] `cd packaging/arch && makepkg -f` builds and the tests pass.
 - [ ] libmpv is found in `/usr/lib/leapy/lib`; `mpv.log` has no load error.
 - [ ] The window opens on Wayland and X11 with the rabbit icon and resizes from
-      every edge; the mini player switch works both ways.
+      every edge; the mini player switch works both ways and the window
+      really shrinks to the mini player (760 by 150) and grows back.
 - [ ] A second launch (`leapy song.mp3`, "Open with") plays in the running copy;
       files picked together join the queue; a stale socket after `kill -9` is
       replaced.
