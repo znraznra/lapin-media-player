@@ -1,87 +1,48 @@
-# Linux catch-up
+# Linux on iced
 
-Written 2026-12-11 for the branch `windows-port-step1`, which includes `main` up
-to `aa1b5ae`. Delete this file once the Linux build has caught up.
+Written 2026-12-12 on the branch `linux-iced-port`. Delete this file once the
+checks below are done on real hardware. The Linux build compiles and its unit
+tests pass; **none of it has been run on a screen.**
 
-The player's code is shared, so this branch already gives Linux most of the work.
-What is left is to build it, test it and decide a few things. **None of it has
-been compiled or run on Linux.**
+## What changed
 
-## 1. Get the branch
+Linux now uses iced 0.14 like the Windows build (see the exception in `CLAUDE.md`).
 
-```sh
-git fetch origin
-git switch windows-port-step1
-```
+- `Cargo.toml` no longer names libcosmic, `lapin-ux-core`, `lapin-ux-ui` or the
+  Wayland crates. The three stand-in crates in `windows/` serve both systems.
+- `packaging/arch/PKGBUILD` takes nothing from Lapin UX and applies no patches.
+  libmpv is no longer linked; the player loads it (`src/mpv_ffi.rs`).
+- One copy runs through a socket in `$XDG_RUNTIME_DIR` (`src/handover_unix.rs`).
+  A second launch hands its files to the first.
+- Window edges are grips that start the window system's resize. File dialogs go
+  through the desktop portal. The popups use the rabbit icon too; the SVG in
+  `data/icons` is the source of the Windows icon, so both already match.
 
-## 2. What arrives with the branch
+## Dropped
 
-Behaviour:
+- Screen readers, on purpose.
+- The Wayland video route (`src/direct.rs`) and its "Send video straight to the
+  screen" switch, on purpose. Video is drawn by mpv's own renderer.
+- Not decided separately: the crash report file and sound cues (they came from
+  `lapin-ux-core`), and COSMIC's accent colour and tiling flag.
 
-- One click selects. A double-click plays a song, song card or station, and opens
-  an album, artist, genre, year, composer or folder.
-- Any of those can be dragged onto the queue, with a label that follows the
-  pointer. The queue has a Clear button.
-- Starting a track by choice always plays it, even if playback was paused.
-- Video: a tap plays or pauses, "Back to list" shows the lists while the video
-  keeps playing, control bar panels open over their buttons, and the bar has new
-  sliders and a darker backing.
-- Settings choices are drop-down lists.
-- Library folders are watched, so added and changed files show without a restart.
-- The playing card shows album art, and a station's logo is fetched when it plays.
-- The name on screen and in the desktop entries is Leapy, with the rabbit icon.
-- Quitting ends the process after two seconds even if something is still running.
-
-Under the hood:
-
-- libmpv is loaded when the player starts (`src/mpv_ffi.rs`); `libmpv2-sys` is gone.
-- Tags are read inside the player with `lofty`, with `ffprobe` as the fallback.
-  The tag cache version changed, so the first start reads every file again.
-- The Properties panel reads through libmpv. Covers are scaled with `image`.
-- Engine messages go to `mpv.log` in the player's config folder.
-- New crates: `lofty`, `image`, `notify`. `Cargo.lock` changed with them.
-
-## 3. Check on Linux
+## Check on Linux
 
 - [ ] `cd packaging/arch && makepkg -f` builds and the tests pass.
-- [ ] The installed player finds libmpv in `/usr/lib/leapy/lib`. The `PKGBUILD`
-      still passes `-L` and `-rpath` for libmpv; nothing links it now, so these can
-      be tidied once the build works.
-- [ ] Long titles, artists and albums end in an ellipsis, in rows and on cards.
-- [ ] Info, Settings and other small windows still float at a fixed size. They are
-      now marked resizable, with equal minimum and maximum sizes.
-- [ ] The mini player switch works. Remembering its position needs window
-      positions, which Wayland does not give apps, so expect no effect there.
-- [ ] Screen readers: the Windows build has none, so the new controls were never
-      checked. The drag label is not hidden with `a11y::hidden`.
-- [ ] Quitting still saves play positions and settings.
-- [ ] Folder watching copes with a large library.
+- [ ] libmpv is found in `/usr/lib/leapy/lib`; `mpv.log` has no load error.
+- [ ] The window opens on Wayland and X11 with the rabbit icon and resizes from
+      every edge; the mini player switch works both ways.
+- [ ] A second launch (`leapy song.mp3`, "Open with") plays in the running copy;
+      files picked together join the queue; a stale socket after `kill -9` is
+      replaced.
+- [ ] File dialogs show the right types, including capital endings (`SONG.MP3`).
+- [ ] Video in the window and in full screen, with the graphics card switch on and
+      off; music, radio, MPRIS, media keys, Trash, Show in folder, File types.
+- [ ] The theme follows the desktop's light or dark mode.
+- [ ] Ellipsis on long titles, small windows float at a fixed size, quitting
+      saves positions and settings, large libraries are watched without trouble.
 
-## 4. Where Linux is behind: drawing video
+## Left to do
 
-By default Linux draws video on the processor. It uses the graphics card only
-with "Send video straight to the screen (experimental)", which is off. Windows
-now draws on a dedicated card by default.
-
-`src/direct.rs` already draws on the card and reads the picture back for the
-window, but it waits for each read. On Windows that wait was the bottleneck.
-Reading in the card's own pixel order into a pixel buffer, and collecting it when
-a fence says it is ready (`start` and `finish` in `src/direct_windows.rs`), took
-an Intel UHD 630 from about 30 to about 50 pictures a second at 1080p60. This was
-measured on Windows only.
-
-## 5. Windows only, nothing to port
-
-- `windows/cosmic-shim`, including its ellipsis and wrapping card grid.
-- The graphics card choice and its settings button.
-- File types registration, Trash, Explorer, the single-instance lock, window edge
-  resizing, the mini player animation, window corners and the taskbar icon.
-- The self-contained bundle (FFmpeg, Visual C++ runtime, spare Vulkan loader).
-  The Linux package depends on the system's libraries instead.
-
-## 6. Decide or tidy
-
-- `CLAUDE.md` has a learned rule to build with iced instead of libcosmic. Linux
-  still builds on libcosmic. Decide whether that rule applies to Linux before a
-  session on the Linux machine acts on it.
 - The icon's alternative text in `README.md` still describes the old film strip.
+- The stand-in crates keep the folder name `windows/`.

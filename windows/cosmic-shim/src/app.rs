@@ -224,6 +224,22 @@ fn view<A: Application>(shell: &Shell<A>, id: window::Id) -> Element<'_, Message
 /// The app icon, 256 by 256 pixels of RGBA.
 const APP_ICON: &[u8] = include_bytes!("../../app/rabbit-256.rgba");
 
+#[cfg(windows)]
+fn platform_settings() -> ::iced_core::window::settings::PlatformSpecific {
+    ::iced_core::window::settings::PlatformSpecific {
+        undecorated_shadow: true,
+        corner_preference: ::iced_core::window::settings::platform::CornerPreference::Round,
+        ..Default::default()
+    }
+}
+
+/// The app ID the desktop entry's `StartupWMClass` matches, so the taskbar shows
+/// the player's icon.
+#[cfg(unix)]
+fn platform_settings() -> ::iced_core::window::settings::PlatformSpecific {
+    ::iced_core::window::settings::PlatformSpecific { application_id: "dev.lapinux.Leapy".to_string(), ..Default::default() }
+}
+
 /// Runs the application until its last window closes or it exits.
 pub fn run<A: Application>(settings: Settings, flags: A::Flags) -> iced::Result {
     let boot = move || {
@@ -238,11 +254,7 @@ pub fn run<A: Application>(settings: Settings, flags: A::Flags) -> iced::Result 
             decorations: false,
             // Without the Windows frame, keep a soft shadow and rounded corners so the
             // window stands apart from what is behind it.
-            platform_specific: ::iced_core::window::settings::PlatformSpecific {
-                undecorated_shadow: true,
-                corner_preference: ::iced_core::window::settings::platform::CornerPreference::Round,
-                ..Default::default()
-            },
+            platform_specific: platform_settings(),
             ..window::Settings::default()
         };
         let (id, open) = window::open(window);

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Windows stand-in for Lapin UX's `lapin-ux-ui` crate, with the parts the
-//! player uses. There is no screen reader support on Windows, so the
-//! accessibility groups only pass their content through.
+//! Stand-in for Lapin UX's `lapin-ux-ui` crate, with the parts the player
+//! uses. There is no screen reader support, so the accessibility groups only
+//! pass their content through.
 
 use cosmic::iced::widget::slider::{Handle, HandleShape, Rail, Style};
 use cosmic::iced::{Background, Border, Color, border::Radius};
 
-/// Accessibility grouping. On Windows the names are not published.
+/// Accessibility grouping. The names are not published.
 pub mod a11y {
     use cosmic::Element;
 

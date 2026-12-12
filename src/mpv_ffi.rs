@@ -295,6 +295,7 @@ fn load_spare_vulkan() -> bool {
 }
 
 fn load() -> Result<Api, String> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut library = open();
     #[cfg(windows)]
     if library.is_err() && load_spare_vulkan() {

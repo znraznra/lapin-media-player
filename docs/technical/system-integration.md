@@ -8,7 +8,7 @@
 
 ## One window
 
-The player runs as one instance. It starts through libcosmic's `run_single_instance`, which asks the session bus for the app ID `dev.lapinux.Leapy`. If another copy already holds that name, a second launch does not open a window: it sends that copy the files it was given (paths made absolute first, since the running copy has its own folder) and exits. The running window is raised, and the files play as if they had been dropped on it. A second launch with no files only raises the window. With no session bus, or with `COSMIC_SINGLE_INSTANCE=0` in the environment, every launch opens its own window as before.
+The player runs as one instance. It holds a Unix socket in the person's runtime folder (`$XDG_RUNTIME_DIR/dev.lapinux.Leapy.sock`, `src/handover_unix.rs`). If another copy already answers on it, a second launch does not open a window: it sends that copy the files it was given and exits. A socket left behind by a copy that crashed is replaced. The running window is asked to come to the front (a desktop may only flash it), and the files play as if they had been dropped on it. Files picked together arrive from one launch each, so those that come within 2 seconds of one another join the queue instead of replacing it. A second launch with no files only raises the window. Without `XDG_RUNTIME_DIR`, every launch opens its own window.
 
 
 ## Default player

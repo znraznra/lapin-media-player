@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! File dialogs, as libcosmic's `file_chooser` offers them, on the native
-//! Windows dialogs through `rfd`. The answers are file addresses, as with the
-//! desktop portal on Linux.
+//! File dialogs, as libcosmic's `file_chooser` offers them, through `rfd`: the
+//! native dialogs on Windows and the desktop portal on Linux. The answers are
+//! file addresses.
 
 pub mod file_chooser {
     use std::fmt;
@@ -45,12 +45,22 @@ pub mod file_chooser {
 
     impl std::error::Error for Error {}
 
+    /// The desktop portal matches its globs exactly, so every letter is given in
+    /// both cases (`mp3` becomes `[mM][pP]3`); the native dialogs on Windows
+    /// already ignore case.
+    fn portable(ext: &str) -> String {
+        if cfg!(windows) {
+            return ext.to_string();
+        }
+        ext.chars().map(|c| if c.is_ascii_alphabetic() { format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()) } else { c.to_string() }).collect()
+    }
+
     fn with_filters(
         mut dialog: rfd::AsyncFileDialog,
         filters: &[FileFilter],
     ) -> rfd::AsyncFileDialog {
         for filter in filters {
-            dialog = dialog.add_filter(&filter.name, &filter.extensions);
+            dialog = dialog.add_filter(&filter.name, &filter.extensions.iter().map(|e| portable(e)).collect::<Vec<_>>());
         }
         dialog
     }

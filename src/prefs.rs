@@ -855,11 +855,6 @@ impl App {
             out.insert(2, crate::palette::plain("Choose the graphics card").on_press(Message::Pref(Msg::GraphicsSettings)).into());
             out.insert(3, note("Opens the system's graphics settings, where you can pick a card for Leapy. Restart Leapy afterwards."));
         }
-        // only Linux can send pictures straight to the screen
-        if cfg!(unix) {
-            out.insert(1, toggle("Send video straight to the screen (experimental)", s.direct_video, Message::Toggle(Switch::DirectVideo)));
-            out.insert(2, note("Needs the graphics card switch above. Turn it off if video looks wrong. While it works, Video scaling has no effect."));
-        }
         let colours = s.picture_colours();
         for (i, colour) in video::COLOURS.iter().enumerate() {
             out.push(step_row(colour.name(), video::colour_label(colours[i]), move |dir| Msg::Colour(i, dir)));

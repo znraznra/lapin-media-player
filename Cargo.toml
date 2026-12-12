@@ -26,37 +26,27 @@ url = "2.5.8"
 # used, and the compositor is asked whether it takes the buffers
 libloading = "0.8"
 
-# Linux: the toolkit is libcosmic, the same commit as Lapin UX, so the shared
-# crates and the player build against one toolkit. Bump it together with their
-# revisions. Its Wayland and D-Bus parts are the desktop integration (MPRIS,
-# sleep inhibit, file manager, desktop portal file dialogs).
-[target.'cfg(unix)'.dependencies]
-# Lapin UX's own UI-free crate (search, notifications, the crash log, sounds).
-lapin-ux-core = { git = "https://github.com/znraznra/lapin-ux", rev = "3fa1836c1cbd5777f89a02c44f41e5ee7f521388" }
-libcosmic = { git = "https://github.com/pop-os/libcosmic", rev = "430f3d48a97d8779f9c1985473912e594ccca1ae", default-features = false, features = [
-    # Screen readers (AT-SPI through accesskit), as in Lapin UX.
-    "a11y", "autosize", "multi-window",
-    "single-instance", "tokio", "wgpu", "winit",
-    "desktop", "dbus-config", "desktop-systemd-scope", "wayland", "xdg-portal",
-] }
-# Lapin UX's own widgets. packaging/arch/PKGBUILD takes the library patches from
-# the same commit, so keep the two revisions identical.
-lapin-ux-ui = { git = "https://github.com/znraznra/lapin-ux", rev = "3fa1836c1cbd5777f89a02c44f41e5ee7f521388" }
-zbus = { version = "5.13", default-features = false, features = ["tokio"] }
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
-
-# Windows: no libcosmic (it depends on Linux). These two crates take its place,
-# and each one's library is named like the crate it replaces (`cosmic`,
-# `lapin_ux_ui`), so the player's code is the same on both systems:
+# The toolkit is iced on every platform. Two stand-in crates in `windows/` carry
+# the API the player's code uses, and each one's library is named like the crate
+# it replaces (`cosmic`, `lapin_ux_ui`, `lapin_ux_core`), so the code is the same
+# everywhere:
 #  - cosmic-shim: the libcosmic API the player uses, on upstream iced 0.14.
 #    The file dialogs come from rfd.
 #  - lapin-ux-ui-shim: the shared widget styles, with no screen reader support
-#    (a Windows decision for this port).
-[target.'cfg(windows)'.dependencies]
+#    (a decision for this port, on every platform).
+#  - lapin-ux-core-shim: the parts of Lapin UX's UI-free crate the player calls.
+# The folder is called `windows` for historical reasons: it is no longer
+# Windows-only.
 cosmic-shim = { path = "windows/cosmic-shim" }
 lapin-ux-ui-shim = { path = "windows/lapin-ux-ui-shim" }
 lapin-ux-core-shim = { path = "windows/lapin-ux-core-shim" }
+
+# Linux: the D-Bus parts of the desktop integration (MPRIS, sleep inhibit, file
+# manager).
+[target.'cfg(unix)'.dependencies]
+zbus = { version = "5.13", default-features = false, features = ["tokio"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
