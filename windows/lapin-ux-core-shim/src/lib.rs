@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Windows stand-in for Lapin UX's `lapin-ux-core` crate, with the two parts
-//! the player calls. The Lapin UX crate reads Unix process and file details
-//! that Windows does not have, so it is not built here.
+//! Stand-in for Lapin UX's `lapin-ux-core` crate, with the two parts the player
+//! calls. The Lapin UX crate reads Unix process and file details that Windows
+//! does not have, and the player no longer depends on it on any system.
 
 /// Crash reports: the program name is kept for the report, and a panic is
-/// written to standard error. There is no crash log folder on Windows yet.
+/// written to standard error. There is no crash log folder yet.
 pub mod crash {
     /// Records panics for `program`.
     pub fn install(program: &'static str) {
@@ -16,9 +16,9 @@ pub mod crash {
     }
 }
 
-/// Sound cues. Windows has no cue player in this port, so these are silent.
+/// Sound cues. There is no cue player in this port, so these are silent.
 pub mod sound {
-    /// Plays the cue named `event`. Silent on Windows for now.
+    /// Plays the cue named `event`. Silent for now.
     pub fn play(event: &str) {
         let _ = event;
     }

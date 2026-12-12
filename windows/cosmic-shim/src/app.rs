@@ -224,8 +224,29 @@ fn view<A: Application>(shell: &Shell<A>, id: window::Id) -> Element<'_, Message
 /// The app icon, 256 by 256 pixels of RGBA.
 const APP_ICON: &[u8] = include_bytes!("../../app/rabbit-256.rgba");
 
+#[cfg(windows)]
+fn platform_settings() -> ::iced_core::window::settings::PlatformSpecific {
+    ::iced_core::window::settings::PlatformSpecific {
+        undecorated_shadow: true,
+        corner_preference: ::iced_core::window::settings::platform::CornerPreference::Round,
+        ..Default::default()
+    }
+}
+
+/// The app ID the desktop entry's `StartupWMClass` matches, so the taskbar shows
+/// the player's icon.
+#[cfg(unix)]
+fn platform_settings() -> ::iced_core::window::settings::PlatformSpecific {
+    ::iced_core::window::settings::PlatformSpecific { application_id: "dev.lapinux.Leapy".to_string(), ..Default::default() }
+}
+
 /// Runs the application until its last window closes or it exits.
 pub fn run<A: Application>(settings: Settings, flags: A::Flags) -> iced::Result {
+    // the file COSMIC keeps its choice in is there at once; the portal confirms
+    #[cfg(unix)]
+    if let Some(dark) = crate::portal::dark_from_files() {
+        theme::set_dark(dark);
+    }
     let boot = move || {
         let (mut app, task) = A::init(Core::default(), flags.clone());
         let window = window::Settings {
@@ -238,11 +259,7 @@ pub fn run<A: Application>(settings: Settings, flags: A::Flags) -> iced::Result 
             decorations: false,
             // Without the Windows frame, keep a soft shadow and rounded corners so the
             // window stands apart from what is behind it.
-            platform_specific: ::iced_core::window::settings::PlatformSpecific {
-                undecorated_shadow: true,
-                corner_preference: ::iced_core::window::settings::platform::CornerPreference::Round,
-                ..Default::default()
-            },
+            platform_specific: platform_settings(),
             ..window::Settings::default()
         };
         let (id, open) = window::open(window);
@@ -259,6 +276,7 @@ pub fn run<A: Application>(settings: Settings, flags: A::Flags) -> iced::Result 
                 shell.app.subscription().map(Message::App),
                 window::close_requests().map(Message::CloseRequested),
                 iced::system::theme_changes().map(Message::ThemeChanged),
+                system_theme().map(Message::ThemeChanged),
             ])
         })
         .theme(|_: &Shell<A>, _: window::Id| Some(Theme::current()))
@@ -267,6 +285,31 @@ pub fn run<A: Application>(settings: Settings, flags: A::Flags) -> iced::Result 
             None => iced::theme::Base::base(theme),
         })
         .run()
+}
+
+/// Linux: the desktop portal's colour scheme, now and whenever it changes.
+#[cfg(unix)]
+fn system_theme() -> Subscription<iced::theme::Mode> {
+    use iced::futures::{SinkExt, StreamExt};
+    Subscription::run(|| {
+        iced::stream::channel(4, |mut out: iced::futures::channel::mpsc::Sender<iced::theme::Mode>| async move {
+            let mode = |dark: bool| if dark { iced::theme::Mode::Dark } else { iced::theme::Mode::Light };
+            if let Some(dark) = crate::portal::dark_now().await {
+                let _ = out.send(mode(dark)).await;
+            }
+            if let Some(mut changes) = crate::portal::dark_changes().await.map(Box::pin) {
+                while let Some(dark) = changes.next().await {
+                    let _ = out.send(mode(dark)).await;
+                }
+            }
+            std::future::pending::<()>().await;
+        })
+    })
+}
+
+#[cfg(not(unix))]
+fn system_theme() -> Subscription<iced::theme::Mode> {
+    Subscription::none()
 }
 
 /// What a launch carries to a running copy, as libcosmic's `CosmicFlags` has it.

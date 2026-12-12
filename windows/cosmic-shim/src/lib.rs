@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The part of libcosmic's API that Leapy uses, built on upstream
-//! iced 0.14 for Windows. It has no accessibility tree (Windows has no screen
+//! iced 0.14, for Windows and Linux. It has no accessibility tree (no screen
 //! reader support in this port, by decision) and no desktop integration.
 //!
-//! The player's code says `cosmic::...` on every platform. Cargo gives this
-//! crate that name on Windows only; libcosmic is used everywhere else.
+//! The player's code says `cosmic::...` on every platform; this crate gives it
+//! that name. The folder is called `windows` from when only Windows used it.
 
 mod ellipsis;
+#[cfg(unix)]
+mod portal;
 mod style;
 pub mod theme;
 pub mod widget;

@@ -1,13 +1,11 @@
 //! Video inside the player window (#222): libmpv with hardware decoding.
 //!
-//! iced draws with wgpu and cannot share an OpenGL context with libmpv, so there
-//! are two ways to the screen. In the usual one mpv decodes (on the graphics card
-//! when that is on) and its software render API hands every frame back as plain
-//! pixels, which the window shows with an image widget. In the experimental one
-//! (`direct.rs`, off unless asked for) mpv draws on the graphics card: in full
-//! screen the picture goes to the screen as a buffer on a surface of its own, and
-//! in a window it is read back for the same image widget. If that cannot start,
-//! the usual way is used.
+//! iced draws with wgpu and cannot share an OpenGL context with libmpv, so mpv's
+//! pictures reach the window as plain pixels shown by an image widget. On Linux
+//! mpv decodes (on the graphics card when that is on) and its software render
+//! API hands every frame back; there is no graphics-card drawing there. On
+//! Windows mpv draws on the graphics card (`direct_windows.rs`) and the finished
+//! pixels are read back. If that cannot start, the software way is used.
 //!
 //! Music and radio use the same libmpv, without a picture: `audio_subscription`
 //! starts it in audio mode on its own thread, so no separate `mpv` program runs.
@@ -22,8 +20,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc as std_mpsc};
 use std::time::Duration;
 
-#[cfg(unix)]
-use cosmic::iced::platform_specific::shell::subsurface_widget::SubsurfaceBuffer;
 use cosmic::iced::{Subscription, stream};
 use crate::mpv_ffi as ffi;
 use serde_json::{Value, json};
@@ -37,21 +33,6 @@ use crate::engine::{self, Engine, Event};
 pub enum Picture {
     /// Plain pixels, already scaled to the size the window asked for.
     Image(cosmic::widget::image::Handle),
-    /// A graphics-card buffer, shown on a surface of its own in full screen.
-    /// Linux only: the graphics-card route does not exist on Windows.
-    #[cfg(unix)]
-    Surface(SubsurfaceBuffer),
-}
-
-impl Picture {
-    /// True for a graphics-card picture, which only the Linux route makes.
-    pub fn is_surface(&self) -> bool {
-        match self {
-            Picture::Image(_) => false,
-            #[cfg(unix)]
-            Picture::Surface(_) => true,
-        }
-    }
 }
 
 /// What the video engine sends to the window.
@@ -699,7 +680,8 @@ impl Player {
                     ("gapless-audio", "yes".into()),
                     ("title", "Leapy".into()),
                 ]);
-                // Only Wayland windows have an app ID; mpv refuses the option elsewhere.
+                // The fallback window of mpv's own: only Wayland windows have an app ID,
+                // so the taskbar can show the player's icon on it.
                 #[cfg(unix)]
                 opts.push(("wayland-app-id", "dev.lapinux.Leapy.Video".into()));
             } else {
@@ -893,12 +875,7 @@ impl Player {
             return self.start_read(size, out);
         }
         let picture = match &mut self.card {
-            #[cfg(unix)]
-            Some(card) if self.on_screen => card.screen(self.rc, size).map(Picture::Surface),
-            #[cfg(unix)]
-            Some(card) => card.copy(self.rc, size, &mut self.buf).then(|| image(size, &mut self.buf)),
             // handled above
-            #[cfg(windows)]
             Some(_) => return,
             None => software_picture(self.rc, size, &mut self.buf).then(|| image(size, &mut self.buf)),
         };
@@ -916,10 +893,7 @@ impl Player {
 
     /// Whether the graphics card still owes a picture it was asked for.
     fn reading(&self) -> bool {
-        #[cfg(windows)]
-        return self.card.as_ref().is_some_and(Direct::reading);
-        #[cfg(unix)]
-        false
+        self.card.as_ref().is_some_and(Direct::reading)
     }
 
     /// Windows: draws on the card and asks for the pixels. The picture before,
@@ -1191,13 +1165,11 @@ impl Drop for QuitOnDrop {
 }
 
 /// The video engine as an iced subscription. `gpu` is the Settings switch for
-/// hardware decoding and `card` the one for sending pictures straight to the
-/// screen. `size` is the box the picture is drawn for (see `pack_size`), written
+/// hardware decoding. `size` is the box the picture is drawn for (see `pack_size`), written
 /// by the view, and `full` is set while the window is in full screen.
-pub fn subscription(gpu: bool, card: bool, size: Arc<AtomicU64>, full: Arc<AtomicBool>) -> Subscription<Out> {
+pub fn subscription(gpu: bool, size: Arc<AtomicU64>, full: Arc<AtomicBool>) -> Subscription<Out> {
     struct Key {
         gpu: bool,
-        card: bool,
         size: Arc<AtomicU64>,
         full: Arc<AtomicBool>,
     }
@@ -1205,17 +1177,15 @@ pub fn subscription(gpu: bool, card: bool, size: Arc<AtomicU64>, full: Arc<Atomi
         fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
             // a changed switch restarts the engine
             self.gpu.hash(state);
-            self.card.hash(state);
         }
     }
-    Subscription::run_with(Key { gpu, card, size, full }, |key| {
+    Subscription::run_with(Key { gpu, size, full }, |key| {
         let size = key.size.clone();
         let full = key.full.clone();
         let gpu = key.gpu;
-        // drawing on the card is only for video the card also decodes. On
-        // Windows it is how video is drawn; the switch is for sending pictures
-        // straight to the screen, which only Linux offers.
-        let card = gpu && (key.card || cfg!(windows));
+        // drawing on the card is only for video the card also decodes, and only
+        // Windows does it: Linux draws with mpv's own renderer
+        let card = gpu && cfg!(windows);
         stream::channel(16, move |mut sink: futures::channel::mpsc::Sender<Out>| async move {
             use futures::SinkExt;
             let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();

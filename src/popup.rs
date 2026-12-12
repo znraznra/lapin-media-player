@@ -37,14 +37,8 @@ impl Popup {
 
 /// A window of its own: the title bar to move it by and close it, then `body`.
 /// The app icon for the taskbar, as the main window has it.
-#[cfg(not(unix))]
 fn app_icon() -> Option<cosmic::iced::window::Icon> {
     cosmic::iced::window::icon::from_rgba(include_bytes!("../windows/app/rabbit-256.rgba").to_vec(), 256, 256).ok()
-}
-
-#[cfg(unix)]
-fn app_icon() -> Option<cosmic::iced::window::Icon> {
-    None
 }
 
 pub(crate) fn frame<'a>(popup: Popup, title: String, close: Message, body: Element<'a, Message>) -> Element<'a, Message> {
@@ -108,7 +102,7 @@ impl App {
                         #[cfg(unix)]
                         platform_specific: cosmic::iced::window::settings::PlatformSpecific { application_id: APP_ID.into(), ..Default::default() },
                         // the same soft shadow and rounded corners as the main window
-                        #[cfg(not(unix))]
+                        #[cfg(windows)]
                         platform_specific: cosmic::iced::window::settings::PlatformSpecific {
                             undecorated_shadow: true,
                             corner_preference: cosmic::iced::window::settings::platform::CornerPreference::Round,

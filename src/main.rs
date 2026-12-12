@@ -25,16 +25,20 @@ mod advanced;
 mod catalog;
 mod folder_watch;
 #[cfg(unix)]
+#[path = "direct_none.rs"]
 mod direct;
 #[cfg(not(unix))]
 #[path = "direct_windows.rs"]
 mod direct;
 mod engine;
-#[cfg(not(unix))]
+#[cfg(windows)]
 mod edge;
 mod formats;
 #[cfg(windows)]
 #[path = "handover_windows.rs"]
+mod handover;
+#[cfg(unix)]
+#[path = "handover_unix.rs"]
 mod handover;
 #[cfg(windows)]
 mod file_types_windows;
@@ -67,8 +71,6 @@ mod video;
 use std::path::{Path, PathBuf};
 
 use cosmic::app::{Settings, Task};
-#[cfg(unix)]
-use cosmic::iced::platform_specific::shell::subsurface_widget::Subsurface;
 use cosmic::iced::{Alignment, Length, Point, Size, Subscription};
 use cosmic::widget::{self, button, column, container, row, scrollable, slider, text, text_input};
 use cosmic::{ApplicationExt, Core, Element, theme};
@@ -237,8 +239,7 @@ const DRAWER_RIGHT: f32 = 12.0 + 30.0 + 4.0;
 /// player's: it keeps mute and the volume slider, and leaves the output device
 /// and queue buttons to the View menu.
 const NARROW_WIDTH: f32 = 900.0;
-/// Windows: files opened from outside this close together are one selection.
-#[cfg(windows)]
+/// Files opened from outside this close together are one selection.
 const OPENED_TOGETHER: std::time::Duration = std::time::Duration::from_secs(2);
 /// How many of the most played songs the Made for You list holds.
 const MOST_PLAYED: usize = 25;
@@ -675,10 +676,9 @@ enum Message {
     /// Windows: shows the window again after the switch to the full player.
     Reveal,
     /// Windows: a press on an edge or corner starts resizing the window from there.
-    #[cfg(not(unix))]
     ResizeFrom(cosmic::iced::window::Direction),
     /// Windows: the pointer moved during a resize from an edge.
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     EdgeDragTick,
 
 
@@ -732,7 +732,6 @@ enum Switch {
     UseTags,
     ShowCovers,
     GpuVideo,
-    DirectVideo,
     Deinterlace,
 }
 
@@ -841,7 +840,7 @@ struct App {
     /// again once it has been drawn at its new size.
     reveal_pending: bool,
     /// Windows: a resize from an edge or corner in progress.
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     edge_drag: Option<edge::Drag>,
 
 
@@ -918,8 +917,7 @@ struct App {
     marquee_wait: [u16; 2],
     /// The queue from the command line starts once both engines have answered.
     begun: bool,
-    /// Windows: when files were last opened from outside the window.
-    #[cfg(windows)]
+    /// When files were last opened from outside the window.
     opened_at: Option<std::time::Instant>,
     /// Newest picture from the video engine.
     frame: Option<video::Picture>,
@@ -1561,7 +1559,6 @@ impl App {
             return;
         }
         self.begun = true;
-        #[cfg(windows)]
         if !self.start.is_empty() {
             self.opened_at = Some(std::time::Instant::now());
         }
@@ -1625,8 +1622,6 @@ impl App {
                         video::Picture::Image(handle) => {
                             return cosmic::iced::runtime::image::allocate(handle.clone()).map(move |done| cosmic::Action::App(Message::FrameReady(seq, video::Picture::Image(handle.clone()), done.ok(), ticket.clone())));
                         }
-                        #[cfg(unix)]
-                        picture => self.frame_ready(seq, picture, None),
                     }
                 }
             }
@@ -2018,11 +2013,6 @@ impl App {
     /// of the full player.
     fn picture_on_screen(&self) -> bool {
         self.video_on && !self.video_hidden && (self.fullscreen || (!self.mini && self.pages.is_empty() && self.section == Section::Videos))
-    }
-
-    /// The picture is on a surface of its own below the window, so the window has to let it through.
-    fn surface_shown(&self) -> bool {
-        self.fullscreen && self.video_on && self.frame.as_ref().is_some_and(video::Picture::is_surface)
     }
 
     /// Gives the video engine the turn and colour filter, when it differs from what it has.
@@ -2433,29 +2423,16 @@ impl App {
         let audio = of_kind(engine::TrackKind::Audio);
         let subs = of_kind(engine::TrackKind::Subtitle);
         let videos = of_kind(engine::TrackKind::Video);
-        let surface = self.surface_shown();
         let picture = cosmic::widget::responsive(move |sz| {
             size.store(video::pack_size(sz.width as u32, sz.height as u32), std::sync::atomic::Ordering::Relaxed);
             let inner: Element<'_, Message> = match &frame {
-                // On Windows the last picture stretches into the box while the window
+                // The last picture stretches into the box while the window
                 // changes size, instead of sitting in black bars until the new one arrives.
                 // mpv already letterboxes the picture itself, so steady playback looks the same.
-                Some(video::Picture::Image(h)) => widget::image(h.clone()).width(Length::Fill).height(Length::Fill).content_fit(if cfg!(unix) { cosmic::iced::ContentFit::Contain } else { cosmic::iced::ContentFit::Fill }).into(),
-                // a surface with no room would be an error to the compositor
-                #[cfg(unix)]
-                Some(video::Picture::Surface(buffer)) if surface && sz.width >= 1.0 && sz.height >= 1.0 => Subsurface::new(buffer.clone()).width(Length::Fill).height(Length::Fill).z(-1).into(),
-                // just out of full screen: black until the first picture for the window arrives
-                #[cfg(unix)]
-                Some(video::Picture::Surface(_)) => widget::space::horizontal().into(),
+                Some(video::Picture::Image(h)) => widget::image(h.clone()).width(Length::Fill).height(Length::Fill).content_fit(cosmic::iced::ContentFit::Fill).into(),
                 None => container(text::body("Opening video")).center(Length::Fill).into(),
             };
-            let area = container(inner).width(Length::Fill).height(Length::Fill);
-            if surface {
-                // the surface lies below the window, so nothing is painted over it
-                area.into()
-            } else {
-                area.class(theme::Container::custom(|_| cosmic::iced::widget::container::Style { background: Some(cosmic::iced::Color::BLACK.into()), ..Default::default() })).into()
-            }
+            container(inner).width(Length::Fill).height(Length::Fill).class(theme::Container::custom(|_| cosmic::iced::widget::container::Style { background: Some(cosmic::iced::Color::BLACK.into()), ..Default::default() })).into()
         });
         // a tap plays or pauses, as on the video sites; a double-click still goes full screen
         let area = cosmic::widget::mouse_area(picture)
@@ -2688,7 +2665,6 @@ impl App {
     /// startup files still waiting to load must not join it later. A launch
     /// that names nothing playable changes nothing.
     fn forwarded(&mut self, targets: Vec<String>) {
-        #[cfg(windows)]
         if self.handed_over(&targets) {
             return;
         }
@@ -2702,10 +2678,11 @@ impl App {
         self.play_list(items, 0);
     }
 
-    /// Windows: brings the window forward, and keeps together files picked
-    /// together, which arrive from one launch each. True when that is all.
-    #[cfg(windows)]
+    /// Brings the window forward (Windows; elsewhere `Forwarded` asks the window
+    /// system), and keeps together files picked together, which arrive from one
+    /// launch each. True when that is all.
     fn handed_over(&mut self, targets: &[String]) -> bool {
+        #[cfg(windows)]
         raise_window();
         if targets.is_empty() {
             return true;
@@ -3002,7 +2979,14 @@ impl App {
             Message::OpenSource(at) => self.open_source(at),
             Message::PlayRecent(path) => self.play_recent(&path),
             Message::Dropped(x, data) => self.dropped(x, &data),
-            Message::Forwarded(targets) => self.forwarded(targets),
+            Message::Forwarded(targets) => {
+                self.forwarded(targets);
+                // the window system may only flash it, as it decides who is in front
+                #[cfg(unix)]
+                if let Some(id) = self.core.main_window_id() {
+                    return cosmic::iced::window::gain_focus(id);
+                }
+            }
             Message::SelectAll => {
                 let songs = self.shown_songs();
                 self.select_mode = !songs.is_empty();
@@ -3222,21 +3206,17 @@ impl App {
                 // The place this mode last had, or where the window is now, kept on the monitor.
                 // On Windows this also gives the window its size, in the same call.
                 let Some(at) = at.or(self.window_at) else {
-                    return if cfg!(unix) { Task::none() } else { cosmic::iced::window::resize(id, size) };
+                    return cosmic::iced::window::resize(id, size);
                 };
                 let (x, y) = match monitor {
                     Some(m) => (at.x.clamp(0.0, (m.width - size.width).max(0.0)), at.y.clamp(0.0, (m.height - size.height).max(0.0))),
                     None => (at.x, at.y),
                 };
-                #[cfg(not(unix))]
-                {
-                    if set_window_rect(x, y, size) {
-                        return Task::none();
-                    }
-                    return cosmic::iced::window::resize(id, size).chain(cosmic::iced::window::move_to(id, cosmic::iced::Point::new(x, y)));
+                #[cfg(windows)]
+                if set_window_rect(x, y, size) {
+                    return Task::none();
                 }
-                #[cfg(unix)]
-                return cosmic::iced::window::move_to(id, cosmic::iced::Point::new(x, y));
+                return cosmic::iced::window::resize(id, size).chain(cosmic::iced::window::move_to(id, cosmic::iced::Point::new(x, y)));
             }
             Message::WindowResized(id, _) if self.core.main_window_id() != Some(id) => {}
             Message::WindowResized(_, size) => {
@@ -3258,12 +3238,19 @@ impl App {
                 }
                 return reveal;
             }
-            #[cfg(not(unix))]
+            #[cfg(windows)]
             Message::ResizeFrom(direction) => {
                 let least = if self.mini { MINI_SIZE } else { FULL_LEAST };
                 self.edge_drag = edge::start(direction, least);
             }
-            #[cfg(not(unix))]
+            // the window system moves the edge with the pointer, down to the window's minimum size
+            #[cfg(unix)]
+            Message::ResizeFrom(direction) => {
+                if let Some(id) = self.core.main_window_id() {
+                    return cosmic::iced::window::drag_resize(id, direction);
+                }
+            }
+            #[cfg(windows)]
             Message::EdgeDragTick => {
                 if let Some(drag) = self.edge_drag
                     && !edge::follow(&drag)
@@ -3278,8 +3265,8 @@ impl App {
                 }
             }
             Message::WindowSized(asked) => {
-                // libcosmic fixed the minimum and maximum to the size it asked
-                // for. They stay until the window gets there: a desktop that
+                // The minimum and maximum are fixed to the size asked for (Linux;
+                // the Windows switch sizes the window itself). They stay until the window gets there: a desktop that
                 // flags floating windows as tiled ignores the app's own resize
                 // and only moves the window into its limits. Wait a short while
                 // at most, so the window can still be resized by hand.
@@ -3291,10 +3278,17 @@ impl App {
                 self.pending_size = None;
                 self.held_size = Some(asked);
                 let n = self.size_switch;
-                return Task::future(async move {
+                let release = Task::future(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     cosmic::Action::App(Message::ReleaseLimits(n))
                 });
+                #[cfg(unix)]
+                if let Some(id) = self.core.main_window_id() {
+                    use cosmic::iced::window;
+                    let hold = window::set_min_size(id, Some(asked)).chain(window::set_max_size(id, Some(asked))).chain(window::resize(id, asked));
+                    return Task::batch([hold, release]);
+                }
+                return release;
             }
             Message::ReleaseLimits(n) => {
                 if n == self.size_switch && self.held_size.is_some() {
@@ -3531,9 +3525,8 @@ impl App {
                     self.covers = found.into_iter().map(|(dir, png)| (dir, widget::image::Handle::from_path(png))).collect();
                 }
             }
-            Message::Toggle(sw @ (Switch::GpuVideo | Switch::DirectVideo)) => {
-                let on = if sw == Switch::GpuVideo { &mut self.settings.gpu_video } else { &mut self.settings.direct_video };
-                *on = !*on;
+            Message::Toggle(Switch::GpuVideo) => {
+                self.settings.gpu_video = !self.settings.gpu_video;
                 self.save_settings();
                 // the video engine restarts with the new choice, so stop what it was playing
                 self.video = None;
@@ -3552,7 +3545,7 @@ impl App {
             }
             Message::Toggle(sw) => {
                 match sw {
-                    Switch::GpuVideo | Switch::DirectVideo | Switch::Deinterlace => {}
+                    Switch::GpuVideo | Switch::Deinterlace => {}
                     Switch::UseTags => {
                         self.settings.use_tags = !self.settings.use_tags;
                         // the queue's names are read again the new way
@@ -3745,7 +3738,7 @@ impl cosmic::Application for App {
             shown_size: None,
             anim: None,
             reveal_pending: false,
-            #[cfg(not(unix))]
+            #[cfg(windows)]
             edge_drag: None,
 
 
@@ -3792,7 +3785,6 @@ impl cosmic::Application for App {
             marquee_overflow: [0.0; 2],
             marquee_wait: [0; 2],
             begun: false,
-            #[cfg(windows)]
             opened_at: None,
             frame: None,
             frame_held: None,
@@ -3880,7 +3872,7 @@ impl cosmic::Application for App {
         let mut subs = vec![
             engine::subscription().map(Message::Engine),
             mpris::subscription().map(Message::Mpris),
-            video::subscription(self.settings.gpu_video, self.settings.direct_video, self.video_size.clone(), self.full_flag.clone()).map(Message::Video),
+            video::subscription(self.settings.gpu_video, self.video_size.clone(), self.full_flag.clone()).map(Message::Video),
             cosmic::iced::window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
             cosmic::iced::window::events().map(|(id, event)| Message::WindowEvent(id, event)),
         ];
@@ -3893,7 +3885,7 @@ impl cosmic::Application for App {
             subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(500)).map(|_| Message::Tick));
         }
         // a window edge being resized follows the pointer until the button is let go
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         if self.edge_drag.is_some() {
             subs.push(cosmic::iced::time::every(std::time::Duration::from_millis(12)).map(|_| Message::EdgeDragTick));
         }
@@ -3904,7 +3896,6 @@ impl cosmic::Application for App {
         // a change in the library folders reads the library again
         subs.push(folder_watch::subscription(self.settings.roots()).map(|()| Message::LibraryChanged));
         // files opened while the player is running arrive from the launch that named them
-        #[cfg(windows)]
         subs.push(handover::subscription().map(Message::Forwarded));
         // Ctrl and Shift held down choose several rows, and the pointer's place is kept for menus
         subs.push(cosmic::iced::event::listen_with(input_message));
@@ -3964,18 +3955,8 @@ impl cosmic::Application for App {
         if self.fullscreen && (!self.video_on || self.ask.is_some() || self.adding.is_some() || self.panel.is_some()) {
             task = Task::batch([task, self.set_fullscreen(false)]);
         }
-        // only a window without its own background lets a surface below it be seen
-        self.core.window.content_container = !self.surface_shown();
         mpris::publish(self.mpris_state());
         task
-    }
-
-    fn style(&self) -> Option<cosmic::iced::theme::Style> {
-        if !self.surface_shown() {
-            return None;
-        }
-        let on_background: cosmic::iced::Color = theme::active().cosmic().on_bg_color().into();
-        Some(cosmic::iced::theme::Style { background_color: cosmic::iced::Color::TRANSPARENT, icon_color: on_background, text_color: on_background })
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -3983,8 +3964,7 @@ impl cosmic::Application for App {
         let page = cosmic::iced::widget::stack![self.window_page(), sizer::sizer(self.pending_size, Message::WindowSized)]
             .width(Length::Fill)
             .height(Length::Fill);
-        // Windows does not resize an undecorated window from its edges, so the edges are grips.
-        #[cfg(not(unix))]
+        // An undecorated window is not resized from its edges, so the edges are grips.
         let page = page.push(resize_grips());
         // while a track is dragged, its name follows the pointer
         let page = match self.track_drag.as_ref().filter(|d| d.moved) {
@@ -4024,8 +4004,7 @@ impl App {
             let mut page = column::with_capacity(2);
             if let Some(msg) = &self.notice {
                 let notice = container(text::body(msg.clone())).padding([4, 16]);
-                // the window lets the picture through, so the text needs a background of its own
-                page = page.push(if self.surface_shown() { notice.width(Length::Fill).class(palette::background()) } else { notice });
+                page = page.push(notice);
             }
             page = page.push(self.video_page());
             return container(lapin_ux_ui::a11y::group("Video", page)).width(Length::Fill).height(Length::Fill).into();
@@ -4288,7 +4267,7 @@ mod key_tests {
 
 /// Turns off Windows' own show and hide fade for the main window, so showing it again
 /// is immediate. Looked up by its class and title, the way winit names the window.
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn no_window_fade() {
     use windows_sys::Win32::Foundation::TRUE;
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
@@ -4301,14 +4280,13 @@ fn no_window_fade() {
 }
 
 /// Only Windows fades and cloaks windows; these keep the shared switch code building elsewhere.
-#[cfg(unix)]
+#[cfg(not(windows))]
 fn no_window_fade() {}
-#[cfg(unix)]
+#[cfg(not(windows))]
 fn set_cloaked(_on: bool) {}
 
 /// Thin strips along the right, bottom and left edges and the bottom corners. A press
 /// on one starts a resize from that side, as the window's own border would.
-#[cfg(not(unix))]
 fn resize_grips<'a>() -> Element<'a, Message> {
     use cosmic::iced::window::Direction;
     const EDGE: f32 = 6.0;
@@ -4340,7 +4318,7 @@ fn resize_grips<'a>() -> Element<'a, Message> {
 
 /// Cloaks or uncloaks the main window: a cloaked window keeps drawing, but Windows
 /// does not show it.
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn set_cloaked(on: bool) {
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
     let Some(hwnd) = main_hwnd() else { return };
@@ -4352,7 +4330,7 @@ fn set_cloaked(on: bool) {
 }
 
 /// The main window, looked up by its class and title, the way winit names the window.
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn main_hwnd() -> Option<windows_sys::Win32::Foundation::HWND> {
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
@@ -4366,7 +4344,7 @@ fn main_hwnd() -> Option<windows_sys::Win32::Foundation::HWND> {
 /// player shows no in-between frame (moved but small, or grown but not moved).
 /// `x`, `y` and `size` are logical, the way iced gives them; `size` is the inside of
 /// the window. False when the window was not found or the call failed.
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn set_window_rect(x: f32, y: f32, size: Size) -> bool {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -4388,9 +4366,9 @@ fn set_window_rect(x: f32, y: f32, size: Size) -> bool {
     }
 }
 /// Whether another copy of the player already holds its lock. The lock is a named
-/// mutex that stays open until this process exits. Linux gets the same rule from
-/// libcosmic; on Windows the second copy passes its files over (`handover`) and exits.
-#[cfg(not(unix))]
+/// mutex that stays open until this process exits. The second copy passes its files
+/// over (`handover`) and exits. Linux holds a socket instead (`handover::claim`).
+#[cfg(windows)]
 fn another_instance_running() -> bool {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
@@ -4426,13 +4404,14 @@ fn launch_files() -> Vec<String> {
 fn main() -> cosmic::iced::Result {
     lapin_ux_core::crash::install("leapy");
     #[cfg(windows)]
-    {
-        if another_instance_running() {
-            if !handover::send(&launch_files()) {
-                eprintln!("Leapy is already running, and did not take the files.");
-            }
-            return Ok(());
+    let running = another_instance_running();
+    #[cfg(unix)]
+    let running = !handover::claim();
+    if running {
+        if !handover::send(&launch_files()) {
+            eprintln!("Leapy is already running, and did not take the files.");
         }
+        return Ok(());
     }
     // after the instance check, so a second copy never moves folders
     engine::migrate_config_dir();

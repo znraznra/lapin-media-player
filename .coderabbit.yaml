@@ -39,8 +39,8 @@ reviews:
 
     - path: "packaging/**"
       instructions: |
-        `prepare()` must stay re-runnable. The library patches must come from the
-        Lapin UX commit pinned in `Cargo.toml`. Flag anything that could publish
+        `prepare()` must stay re-runnable and fetch only locked crates. Nothing
+        may come from Lapin UX or patch a library. Flag anything that could publish
         an unsigned or locally built package, or expose a signing key.
 
     - path: ".github/workflows/**"
