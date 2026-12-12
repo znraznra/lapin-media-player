@@ -51,7 +51,7 @@ pub struct Tags {
 
 /// Raised when more tags are read than before, so that files cached by an older
 /// version are read once more.
-const CACHE_VERSION: u8 = 3;
+const CACHE_VERSION: u8 = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
@@ -162,7 +162,24 @@ pub(crate) enum Ran {
     TimedOut,
 }
 
+/// On Windows, a console program started by a windowed app opens its own console
+/// window unless it is told not to. Every ffprobe and ffmpeg run goes through this.
+#[cfg(windows)]
+pub(crate) const NO_WINDOW: u32 = 0x0800_0000;
+
+/// Keeps a helper program (ffprobe, ffmpeg) from opening a console window on Windows.
+pub(crate) fn hide_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 pub(crate) fn run_limited(mut cmd: Command, seconds: u64) -> Option<(Ran, Vec<u8>)> {
+    hide_window(&mut cmd);
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut out = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
@@ -188,10 +205,57 @@ pub(crate) fn run_limited(mut cmd: Command, seconds: u64) -> Option<(Ran, Vec<u8
     Some((ran, buf))
 }
 
+/// Opens a file with lofty. The format is told by the contents as well as the
+/// ending, so files with endings lofty does not list (such as .oga) are read too.
+pub(crate) fn read_tagged(path: &Path) -> Option<lofty::file::TaggedFile> {
+    lofty::probe::Probe::open(path).ok()?.guess_file_type().ok()?.read().ok()
+}
+
+/// Sets a field from the first tag that has it.
+fn fill(field: &mut String, value: String) {
+    if field.is_empty() && !value.is_empty() {
+        *field = value;
+    }
+}
+
+/// Tags and length read inside the player, with no helper program. `None` when
+/// lofty cannot read the file (Matroska, WebM, AVI, or a broken file), so the
+/// caller asks ffprobe instead.
+fn read_in_process(path: &Path) -> Option<Tags> {
+    use lofty::file::{AudioFile, TaggedFileExt};
+    use lofty::tag::ItemKey;
+    let file = read_tagged(path)?;
+    let secs = file.properties().duration().as_secs_f64();
+    let mut tags = Tags {
+        duration: if secs.is_finite() && secs >= 0.0 && secs < f64::from(u32::MAX) { secs.round() as u32 } else { 0 },
+        ..Tags::default()
+    };
+    for tag in file.tags() {
+        let text = |key: ItemKey| tag.get_string(key).map(|s| s.trim().to_string()).unwrap_or_default();
+        fill(&mut tags.title, text(ItemKey::TrackTitle));
+        fill(&mut tags.artist, text(ItemKey::TrackArtist));
+        fill(&mut tags.album, text(ItemKey::AlbumTitle));
+        fill(&mut tags.album_artist, text(ItemKey::AlbumArtist));
+        fill(&mut tags.genre, text(ItemKey::Genre));
+        fill(&mut tags.composer, text(ItemKey::Composer));
+        fill(&mut tags.date, text(ItemKey::RecordingDate));
+        fill(&mut tags.disc, text(ItemKey::DiscNumber));
+        fill(&mut tags.track, text(ItemKey::TrackNumber));
+    }
+    // Same rule as parse_tags: with no artist, the album artist stands in.
+    if tags.artist.is_empty() {
+        tags.artist = tags.album_artist.clone();
+    }
+    Some(tags)
+}
+
 /// `None` means "try again later" (ffprobe missing, or cut off at the time
 /// limit), so nothing is cached. A file ffprobe reads but cannot use is cached
 /// as empty.
 fn probe(path: &Path) -> Option<Tags> {
+    if let Some(tags) = read_in_process(path) {
+        return Some(tags);
+    }
     let mut cmd = Command::new("ffprobe");
     cmd.args(["-v", "quiet", "-protocol_whitelist", "file", "-print_format", "json", "-select_streams", "a", "-show_entries", "format=duration:format_tags:stream_tags", "-i"]).arg(path);
     let (ran, out) = run_limited(cmd, PROBE_SECONDS)?;
@@ -331,21 +395,29 @@ pub fn folder_image(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// `Some(true)` made, `Some(false)` ffmpeg says there is no picture, `None`
-/// could not be tried (ffmpeg missing, or cut off), so try again later.
+/// The front picture of a song, or the picture of a folder image, scaled to fit
+/// `COVER_SIDE` and saved as PNG. `Some(true)` made, `Some(false)` there is no
+/// picture (or it cannot be read).
 fn scale(src: &Path, out: &Path) -> Option<bool> {
-    let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file", "-i"])
-        .arg(src)
-        .args(["-map", "0:v:0", "-an", "-frames:v", "1", "-vf"])
-        .arg(format!("scale={COVER_SIDE}:{COVER_SIDE}:force_original_aspect_ratio=decrease"))
-        .arg(out);
-    let (ran, _) = run_limited(cmd, PROBE_SECONDS)?;
-    match ran {
-        Ran::TimedOut => None,
-        Ran::Failed => Some(false),
-        Ran::Done => Some(out.is_file()),
-    }
+    let is_image = src.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTS.contains(&e.to_ascii_lowercase().as_str()));
+    let bytes = if is_image { std::fs::read(src).ok() } else { embedded_picture(src) };
+    let Some(bytes) = bytes else { return Some(false) };
+    let Ok(picture) = image::load_from_memory(&bytes) else { return Some(false) };
+    let small = picture.thumbnail(COVER_SIDE, COVER_SIDE);
+    Some(small.save_with_format(out, image::ImageFormat::Png).is_ok())
+}
+
+/// The front cover embedded in an audio file, or its first picture, as read by lofty.
+fn embedded_picture(path: &Path) -> Option<Vec<u8>> {
+    use lofty::file::TaggedFileExt;
+    use lofty::picture::PictureType;
+    let file = read_tagged(path)?;
+    let pictures: Vec<&lofty::picture::Picture> = file.tags().iter().flat_map(|t| t.pictures().iter()).collect();
+    pictures
+        .iter()
+        .find(|p| p.pic_type() == PictureType::CoverFront)
+        .or_else(|| pictures.first())
+        .map(|p| p.data().to_vec())
 }
 
 /// A small picture for one folder: the folder image, or the picture embedded in
