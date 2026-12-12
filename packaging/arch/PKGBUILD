@@ -12,7 +12,7 @@
 # mpv program shows up in the application menu.
 
 pkgname=leapy
-pkgver=0.1.1.r152.g1c38902
+pkgver=0.1.1.r153.g4f750bf
 pkgrel=1
 pkgdesc="Leapy: a music library, radio and video player that works offline"
 arch=('x86_64' 'aarch64')

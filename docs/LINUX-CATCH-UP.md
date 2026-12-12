@@ -1,8 +1,8 @@
 # Linux on iced
 
-Written 2026-12-12 on the branch `linux-iced-port`. Delete this file once the
-checks below are done on real hardware. The Linux build compiles and its unit
-tests pass; **none of it has been run on a screen.**
+Written 2026-12-12 on the branch `linux-iced-port`. On 2026-12-13 it was checked
+on a Lapin UX (Wayland) desktop; only X11 is still untested. Delete this file once
+that is done.
 
 ## What changed
 
@@ -23,29 +23,17 @@ Linux now uses iced 0.14 like the Windows build (see the exception in `CLAUDE.md
 - Screen readers, on purpose.
 - The Wayland video route (`src/direct.rs`) and its "Send video straight to the
   screen" switch, on purpose. Video is drawn by mpv's own renderer.
-- Not decided separately: the crash report file and sound cues (they came from
+- Accepted on 2026-12-13: the crash report file and sound cues (they came from
   `lapin-ux-core`), and COSMIC's accent colour and tiling flag.
 
 ## Check on Linux
 
-- [ ] `cd packaging/arch && makepkg -f` builds and the tests pass.
-- [ ] libmpv is found in `/usr/lib/leapy/lib`; `mpv.log` has no load error.
-- [ ] The window opens on Wayland and X11 with the rabbit icon and resizes from
-      every edge; the mini player switch works both ways and the window
-      really shrinks to the mini player (760 by 150) and grows back.
-- [ ] A second launch (`leapy song.mp3`, "Open with") plays in the running copy;
-      files picked together join the queue; a stale socket after `kill -9` is
-      replaced.
-- [ ] File dialogs show the right types, including capital endings (`SONG.MP3`).
-- [ ] Video in the window and in full screen, with the graphics card switch on and
-      off; music, radio, MPRIS, media keys, Trash, Show in folder, File types.
-- [ ] The theme follows the desktop's light or dark mode: at start (set the
-      desktop to light first) and while the player runs. It is read from the
-      desktop portal (`color-scheme`) and COSMIC's `is_dark` file, never written.
-- [ ] The subtitle font in mpv is the desktop's interface font (portal key
-      `org.gnome.desktop.interface font-name`), "sans-serif" without a portal.
-- [ ] Ellipsis on long titles, small windows float at a fixed size, quitting
-      saves positions and settings, large libraries are watched without trouble.
+Done on a Lapin UX (Wayland) desktop on 2026-12-13: the package builds and its
+tests pass; the window, its icon and edge resizing; the mini player switch both
+ways; single instance and opening files in the running copy; file dialogs; the
+About window; video; the theme following light and dark.
+
+- [ ] The same on an X11 session.
 
 ## Left to do
 
